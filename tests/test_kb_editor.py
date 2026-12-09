@@ -286,3 +286,57 @@ def test_overdue_files_are_flagged_for_the_model_and_listed(tmp_path):
     due = kb_store.due_overview(tmp_path, today=date(2026, 2, 1))
     assert [i["pfad"] for i in due["abgelaufen"]] == ["alt.md"]
     assert [i["pfad"] for i in due["bald"]] == ["bald.md"]
+
+
+# ── Erkannte Termine ─────────────────────────────────────────────────────────
+
+def test_dates_in_text_are_recognised():
+    body = (
+        "# Termine\n"
+        "- Anmeldung 01.04.–15.04.2027, Rückmeldung bis 15. Februar 2027\n"
+        "- Frist 2027-03-31, Vorlesungsbeginn 12.10.26, Einführungswoche im Oktober 2026\n"
+        "- im WS 2026/27 und SoSe 2027\n"
+        "- jedes Jahr am 15.03.; Kapitel 3.4. ist kein Datum; Sprechzeit 10.15 Uhr\n"
+        "Stand: 27.06.2026 · Link https://x.de/2025-01-01/a\n"
+    )
+    items = {i["text"]: i for i in kb_store.find_dates(body, date(2026, 12, 1))}
+    assert items["01.04."]["datum"] == "2027-04-01"          # Jahr vom Zeitraum-Ende
+    assert items["15. Februar 2027"]["datum"] == "2027-02-15"
+    assert items["12.10.26"]["status"] == "vorbei"
+    assert items["Oktober 2026"]["datum"] == "2026-10-31"    # Monat → Monatsende
+    assert items["WS 2026/27"]["datum"] == "2027-03-31"      # Semesterende
+    assert items["SoSe 2027"]["datum"] == "2027-09-30"
+    assert items["15.03."]["status"] == "ohne-jahr"
+    assert items["27.06.2026"]["status"] == "stand"          # Datenstand, kein Termin
+    assert "3.4." not in items and "2025-01-01" not in items
+
+
+def test_date_summary_suggests_review_date_and_flags_stale_files():
+    today = date(2026, 12, 1)
+    s = kb_store.date_summary("# A\nFrist 15.03.2027, im WS 2026/27", {"pruefen_bis": "2027-08-31"}, today)
+    assert s["vorschlag"] == "2027-03-15"                    # Semester zählt nicht als Frist
+    assert s["pruefen_nach_letztem"] and not s["alle_vorbei"]
+    s = kb_store.date_summary("# A\nFrist 15.03.2026\nStand: 01.12.2026", {"pruefen_bis": "2027-08-31"}, today)
+    assert s["alle_vorbei"] and s["vorschlag"] is None and not s["pruefen_nach_letztem"]
+    s = kb_store.date_summary("# A\nGegründet 01.10.1999", {}, today)
+    assert not s["alle_vorbei"]                              # Geschichte, keine Frist
+    hints = " ".join(i["text"] for i in kb_store.check({"pruefen_bis": "2027-08-31", "verantwortlich": "x"},
+                                                        "# A\nFrist 15.03.2026, Quelle: https://fau.de", today))
+    assert "Alle erkannten Termine" in hints
+
+
+def test_files_with_only_past_dates_show_up_in_weekly_overview(tmp_path):
+    (tmp_path / "alt.md").write_text("---\npruefen_bis: 2027-08-31\n---\n# Alt\nFrist 15.03.2026", encoding="utf-8")
+    (tmp_path / "ok.md").write_text("---\npruefen_bis: 2027-08-31\n---\n# Ok\nFrist 15.03.2027", encoding="utf-8")
+    (tmp_path / "ohne.md").write_text("---\npruefen_bis: 2027-08-31\n---\n# Ohne\nKeine Termine", encoding="utf-8")
+    due = kb_store.due_overview(tmp_path, today=date(2026, 12, 1))
+    assert [i["pfad"] for i in due["termine_vorbei"]] == ["alt.md"]
+    assert due["termine_vorbei"][0]["letzter_termin"] == "2026-03-15"
+
+
+def test_check_endpoint_returns_recognised_dates(client):
+    c, _, _ = client
+    r = c.post("/api/kb/check", json={"path": "x/neu.md", "body": "# X\nFrist 15.03.2099", "verantwortlich": "", "pruefen_bis": ""}).json()
+    assert r["termine"]["vorschlag"] == "2099-03-15"
+    r = c.post("/api/kb/check", json={"path": "_wisdom/regeln.md", "body": "Regel 15.03.2099", "verantwortlich": "", "pruefen_bis": ""}).json()
+    assert r["termine"] is None

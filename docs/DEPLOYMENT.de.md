@@ -33,8 +33,10 @@ Wichtige Stellschrauben:
 Code wird nie direkt auf der VM geändert. Ablauf: Änderung am eigenen Rechner → `git push` → auf der VM:
 
 ```bash
-~/deploy.sh          # git pull + docker compose up -d --build + Healthcheck
+~/wiesel/scripts/deploy.sh   # git pull, neu bauen, neu starten, Healthcheck, alten Build-Cache löschen
 ```
+
+Der Container startet nach einem Neustart der VM von selbst (`restart: unless-stopped`) und ist nur lokal auf Port 8001 erreichbar; von außen kommt der Verkehr ausschließlich über den Cloudflare-Tunnel (`cloudflared` als systemd-Dienst). Sicherheitsupdates spielt `unattended-upgrades` automatisch ein; steht nach `ssh` „System restart required“, bei Gelegenheit `sudo reboot`.
 
 Danach im echten Chat eine Frage stellen. „Container läuft“ heißt noch nicht, dass WiSdom antwortet.
 
@@ -120,6 +122,23 @@ Der Job bewertet jede abgeschlossene Session einzeln und schreibt danach eine **
 ```
 
 In den Zusammenfassungen stehen Verweise der Form `[[chat:<Session-ID>]]`; die Seite „Auffälligkeiten“ macht daraus „Chat ansehen“. Kosten mit Haiku 5.5: rund 0,03 Cent pro Session plus etwa 0,2 Cent für die Zusammenfassung, also wenige Cent pro Tag.
+
+## Wochenübersicht per Mail
+
+Montags um 4 Uhr schreibt `chat_review --weekly` die Wochenübersicht (fällige Prüfungen der Wissensbasis plus Zusammenfassung der Chats) und schickt sie per Mail an das Team. Versand authentifiziert über `smtp-auth.fau.de:587` (STARTTLS) mit einem eigenen FAU-Funktionspostfach; unauthentifizierter Versand über `smtp.fau.de` ist für die VM nicht freigegeben.
+
+```bash
+# in backend/.env
+SMTP_USER=wisdom-noreply@fau.de       # Login des Funktionspostfachs
+SMTP_PASSWORD=...
+MAIL_TO=wiso-team-kimmelmann@fau.de   # mehrere mit Komma
+
+# übernehmen und testen
+cd ~/wiesel && docker compose up -d
+docker exec -w /app/backend wiesel-backend python -m jobs.notify_mail
+```
+
+Ohne diese Werte wird keine Mail verschickt; die Übersicht steht dann nur auf „Auffälligkeiten“. Erreichbarkeit des Mailservers von der VM prüfen: `timeout 5 bash -c '</dev/tcp/smtp-auth.fau.de/587' && echo offen`. Läuft das Passwort des Funktionspostfachs ab, schlägt der Versand fehl; das steht dann in `~/wiesel-reports/cron.log`.
 
 ## Logs und Fehleranalyse
 

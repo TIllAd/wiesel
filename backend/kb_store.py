@@ -202,6 +202,165 @@ def urls(body: str) -> list[str]:
     return seen
 
 
+# ── Termine im Text ──────────────────────────────────────────────────────────
+# Der Editor zeigt, welche Daten im Text erkannt wurden. So sieht das Team, ob
+# das „Prüfen bis“-Datum zu den Terminen passt – und was übersehen wurde.
+
+_MONTHS = {
+    "januar": 1, "jan": 1, "jänner": 1, "februar": 2, "feb": 2, "märz": 3, "maerz": 3, "mär": 3, "mrz": 3,
+    "april": 4, "apr": 4, "mai": 5, "juni": 6, "jun": 6, "juli": 7, "jul": 7, "august": 8, "aug": 8,
+    "september": 9, "sept": 9, "sep": 9, "oktober": 10, "okt": 10, "november": 11, "nov": 11,
+    "dezember": 12, "dez": 12,
+}
+_MONTH_ALT = "|".join(sorted((re.escape(m) for m in _MONTHS), key=len, reverse=True))
+_YEAR = r"(?P<y>(?:19|20)\d{2}|\d{2})"
+_DATE_PATTERNS = [
+    # 2027-03-31
+    ("iso", re.compile(r"(?<![\d.])(?P<y>20\d{2})-(?P<m>\d{1,2})-(?P<d>\d{1,2})(?![\d-])")),
+    # 31.03.2027 / 31.3.27
+    ("num", re.compile(r"(?<![\d.])(?P<d>\d{1,2})\.\s?(?P<m>\d{1,2})\.\s?" + _YEAR + r"(?![\d.]\d)")),
+    # 15. März 2027
+    ("txt", re.compile(r"(?<![\d.])(?P<d>\d{1,2})\.\s*(?P<mn>" + _MONTH_ALT + r")\.?\s+(?P<y>(?:19|20)\d{2})(?!\d)", re.I)),
+    # März 2027 (ohne Tag → Monatsende)
+    ("monat", re.compile(r"\b(?P<mn>" + _MONTH_ALT + r")\.?\s+(?P<y>(?:19|20)\d{2})(?!\d)", re.I)),
+    # 15.03. (ohne Jahr)
+    ("num-ohne-jahr", re.compile(r"(?<![\d.])(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?!\s?\d)")),
+    # 15. März (ohne Jahr)
+    ("txt-ohne-jahr", re.compile(r"(?<![\d.])(?P<d>\d{1,2})\.\s*(?P<mn>" + _MONTH_ALT + r")\b\.?(?!\s*(?:19|20)\d{2})", re.I)),
+]
+# WS 2026/27, Wintersemester 2026/2027, SoSe 2027, SS 27, Sommersemester 2027
+_SEMESTER_RE = re.compile(
+    r"\b(?P<kind>WiSe|WS|Wintersemester|SoSe|SS|Sommersemester)\s*(?P<y>(?:20)?\d{2})(?:\s*/\s*(?:20)?\d{2})?\b"
+)
+_RANGE_TAIL_RE = re.compile(r"\s*(?:–|—|-|bis)\s*\d{1,2}\.\s*(?:\d{1,2}\.|(?:" + _MONTH_ALT + r")\.?)\s*(?P<y>(?:19|20)\d{2}|\d{2})(?!\d)", re.I)
+_NOT_A_DATE_BEFORE = re.compile(r"(?:Kapitel|Kap\.|Abschnitt|Abs\.|§|Nr\.|Version|Punkt|Schritt|Folie|Seite|S\.)\s*$", re.I)
+# „Stand: …“, „Gecrawlt am …“ usw. sind keine Termine, sondern Angaben zum Datenstand.
+_STAND_BEFORE = re.compile(
+    r"(?:Stand|Gecrawlt|Kuratiert|Erstellt|Veröffentlicht|geprüft|abgerufen|aktualisiert|übernommen|"
+    r"Letzte Änderung|zuletzt|zugegriffen)\b[^\n]{0,40}$", re.I)
+HISTORIC_DAYS = 730  # ältere Daten sind eher Geschichte („seit 2019“) als Fristen
+
+
+def _year(raw: str) -> int:
+    y = int(raw)
+    return 2000 + y if y < 100 else y
+
+
+def _month_end(y: int, m: int) -> date:
+    nxt = date(y + (m == 12), m % 12 + 1, 1)
+    return nxt - timedelta(days=1)
+
+
+def find_dates(body: str, today: Optional[date] = None) -> list[dict]:
+    """Alle erkannten Daten im Text, sortiert. Daten ohne Jahr stehen am Ende.
+
+    Jeder Eintrag: text, datum (ISO oder None), ohne_jahr, art, status
+    (vorbei | bald | spaeter | ohne-jahr), historisch.
+    """
+    today = today or date.today()
+    text = body or ""
+    # URLs und Code ausblenden (gleiche Länge, damit Positionen stimmen).
+    text = _URL_RE.sub(lambda m: " " * len(m.group(0)), text)
+    taken: list[tuple[int, int]] = []
+    found: list[dict] = []
+
+    def free(a, b):
+        return all(b <= s or a >= e for s, e in taken)
+
+    def add(a, b, raw, when, art, ohne_jahr=False):
+        taken.append((a, b))
+        line_start = text.rfind("\n", 0, a) + 1
+        if _STAND_BEFORE.search(text[max(line_start, a - 60):a]):
+            art, ohne_jahr = "stand", False
+        found.append({"text": raw.strip(), "datum": when.isoformat() if when else None,
+                      "ohne_jahr": ohne_jahr, "art": art})
+
+    for art, rx in _DATE_PATTERNS:
+        for m in rx.finditer(text):
+            a, b = m.span()
+            if not free(a, b):
+                continue
+            if art.startswith("num") and _NOT_A_DATE_BEFORE.search(text[max(0, a - 12):a]):
+                continue
+            g = m.groupdict()
+            month = int(g["m"]) if g.get("m") else _MONTHS.get((g.get("mn") or "").lower().rstrip("."))
+            if not month or not 1 <= month <= 12:
+                continue
+            if art.endswith("ohne-jahr"):
+                # „01.04.–15.04.2027“: Jahr vom Ende des Zeitraums übernehmen.
+                tail = _RANGE_TAIL_RE.match(text, b)
+                if tail:
+                    try:
+                        add(a, b, m.group(0), date(_year(tail.group("y")), month, int(g["d"])), art.replace("-ohne-jahr", ""))
+                    except ValueError:
+                        pass
+                    continue
+                try:
+                    date(2000, month, int(g["d"]))  # Schaltjahr erlaubt 29.02.
+                except ValueError:
+                    continue
+                add(a, b, m.group(0), None, art, ohne_jahr=True)
+                continue
+            try:
+                y = _year(g["y"])
+                when = _month_end(y, month) if art == "monat" else date(y, month, int(g["d"]))
+            except ValueError:
+                continue
+            add(a, b, m.group(0), when, art)
+    for m in _SEMESTER_RE.finditer(text):
+        a, b = m.span()
+        if not free(a, b):
+            continue
+        y = _year(m.group("y"))
+        winter = m.group("kind").lower().startswith("w")
+        when = date(y + 1, 3, 31) if winter else date(y, 9, 30)  # Semesterende
+        add(a, b, m.group(0), when, "semester")
+
+    soon = today + timedelta(days=SOON_DAYS)
+    seen, out = set(), []
+    for item in found:
+        key = (item["text"], item["datum"])
+        if key in seen:
+            continue
+        seen.add(key)
+        if item["art"] == "stand":
+            item["status"], item["historisch"] = "stand", False
+        elif item["ohne_jahr"]:
+            item["status"], item["historisch"] = "ohne-jahr", False
+        else:
+            d = date.fromisoformat(item["datum"])
+            item["status"] = "vorbei" if d < today else "bald" if d <= soon else "spaeter"
+            item["historisch"] = d < today - timedelta(days=HISTORIC_DAYS)
+        out.append(item)
+    out.sort(key=lambda i: (i["datum"] is None, i["datum"] or "", i["text"]))
+    return out
+
+
+def date_summary(body: str, meta: Optional[dict] = None, today: Optional[date] = None) -> dict:
+    """Erkannte Termine plus Auswertung für Editor und Wochenübersicht."""
+    today = today or date.today()
+    items = find_dates(body, today)
+    relevant = [i for i in items if i["datum"] and not i["historisch"] and i["status"] != "stand"]
+    last = max((i["datum"] for i in relevant), default=None)
+    # Semesterangaben („WS 2026/27“) sind keine Fristen – für den Prüfdatum-Vorschlag
+    # zählen nur konkrete Daten.
+    concrete = max((i["datum"] for i in relevant if i["art"] != "semester"), default=None)
+    now = today.isoformat()
+    try:
+        due = parse_date((meta or {}).get("pruefen_bis", ""))
+    except ValueError:
+        due = None
+    return {
+        "termine": items,
+        "letzter": last,
+        "letzter_konkret": concrete,
+        "alle_vorbei": bool(relevant) and last < now,
+        "vorschlag": concrete if concrete and concrete >= now else None,
+        "pruefen_nach_letztem": bool(due and concrete and concrete >= now and due.isoformat() > concrete),
+        "ohne_jahr": sum(1 for i in items if i["ohne_jahr"]),
+    }
+
+
 # ── Status & Prüfungen ───────────────────────────────────────────────────────
 
 def review_status(meta: dict, today: Optional[date] = None) -> str:
@@ -258,6 +417,11 @@ def check(meta: dict, body: str, today: Optional[date] = None, relative: str = "
             add("hinweis", "Kein „Prüfen bis“-Datum gesetzt – niemand wird erinnert, wenn die Infos veralten.")
         elif due < today:
             add("hinweis", f"Das „Prüfen bis“-Datum ({due:%d.%m.%Y}) liegt in der Vergangenheit.")
+    dates = date_summary(body, meta, today)
+    if dates["alle_vorbei"]:
+        add("hinweis", f"Alle erkannten Termine in dieser Datei liegen in der Vergangenheit (letzter: {date.fromisoformat(dates['letzter']):%d.%m.%Y}). Ist der Inhalt noch aktuell?")
+    elif dates["pruefen_nach_letztem"]:
+        add("hinweis", f"Das „Prüfen bis“-Datum liegt nach dem letzten Termin im Text ({date.fromisoformat(dates['letzter_konkret']):%d.%m.%Y}). Danach stehen hier nur noch vergangene Termine – früher prüfen?")
     if not (meta.get("verantwortlich") or "").strip():
         add("hinweis", "Keine verantwortliche Person/Stelle eingetragen.")
     if not any(line.startswith("# ") for line in (body or "").splitlines()):
@@ -327,7 +491,7 @@ def _overdue_note(meta: dict, now: Optional[datetime] = None) -> str:
 def due_overview(base: Path, today: Optional[date] = None, soon_days: int = 14) -> dict:
     """Überfällige und bald fällige Dateien (für die Wochenübersicht)."""
     today = today or date.today()
-    out = {"abgelaufen": [], "bald": []}
+    out = {"abgelaufen": [], "bald": [], "termine_vorbei": []}
     for path in md_files(base):
         relative = rel(base, path)
         if is_auto(relative):
@@ -336,17 +500,23 @@ def due_overview(base: Path, today: Optional[date] = None, soon_days: int = 14) 
         try:
             due = parse_date(meta.get("pruefen_bis", ""))
         except ValueError:
-            continue
-        if due is None:
-            continue
-        item = {"titel": title_of(body, path.stem), "pfad": relative, "pruefen_bis": due.isoformat(),
+            due = None
+        item = {"titel": title_of(body, path.stem), "pfad": relative,
+                "pruefen_bis": due.isoformat() if due else "",
                 "verantwortlich": meta.get("verantwortlich", "")}
-        if due < today:
+        if due and due < today:
             out["abgelaufen"].append(item)
-        elif due <= today + timedelta(days=soon_days):
+            continue
+        if due and due <= today + timedelta(days=soon_days):
             out["bald"].append(item)
-    for key in out:
+            continue
+        # Zweites Netz: Prüfdatum noch nicht erreicht, aber alle Termine im Text vorbei.
+        dates = date_summary(body, meta, today)
+        if dates["alle_vorbei"]:
+            out["termine_vorbei"].append({**item, "letzter_termin": dates["letzter"]})
+    for key in ("abgelaufen", "bald"):
         out[key].sort(key=lambda i: i["pruefen_bis"])
+    out["termine_vorbei"].sort(key=lambda i: i["letzter_termin"])
     return out
 
 

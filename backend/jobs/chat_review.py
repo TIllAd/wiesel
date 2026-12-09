@@ -664,7 +664,8 @@ def due_section(now: datetime) -> str:
     except Exception:
         LOGGER.warning("Prüftermine konnten nicht ermittelt werden", exc_info=True)
         return ""
-    if not due["abgelaufen"] and not due["bald"]:
+    past = due.get("termine_vorbei", [])
+    if not due["abgelaufen"] and not due["bald"] and not past:
         return "# Wissensbasis: fällige Prüfungen\nKeine Datei ist überfällig oder in den nächsten 14 Tagen fällig.\n\n"
 
     def line(item):
@@ -679,11 +680,17 @@ def due_section(now: datetime) -> str:
     if due["bald"]:
         parts.append(f"**In den nächsten 14 Tagen fällig ({len(due['bald'])}):**")
         parts += [line(i) for i in due["bald"]]
+    if past:
+        parts.append(f"**Alle Termine im Text vorbei ({len(past)}).** Das Prüfdatum ist noch nicht erreicht, aber jeder erkannte Termin in diesen Dateien liegt in der Vergangenheit – vermutlich veraltet:")
+        for item in past:
+            who = f" – {item['verantwortlich']}" if item["verantwortlich"] else ""
+            last = datetime.fromisoformat(item["letzter_termin"]).strftime("%d.%m.%Y")
+            parts.append(f"- **{item['titel']}** (letzter Termin {last}{who})")
     parts.append("Im Editor unter „Wissensbasis“ → Filter „Überfällig“ bzw. „Bald prüfen“.")
     return "\n".join(parts) + "\n\n"
 
 
-def run_weekly(db_path: Path, directory: Path, now: datetime | None = None) -> dict[str, Any]:
+def run_weekly(db_path: Path, directory: Path, now: datetime | None = None, send_mail: bool = True) -> dict[str, Any]:
     """Montags: Bewertungen der letzten 7 Review-Läufe zusammenfassen (ein Claude-Aufruf)."""
     now = now or utc_now()
     directory = Path(directory)
@@ -695,8 +702,11 @@ def run_weekly(db_path: Path, directory: Path, now: datetime | None = None) -> d
         # Auch ohne Chats (z. B. Semesterferien) an fällige Prüfungen erinnern – ohne Claude-Aufruf.
         output = directory / "weekly" / f"{label}.md"
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(due_section(now) + "# Die Woche in Zahlen\nIn dieser Woche gab es keine bewerteten Chats.\n", encoding="utf-8")
+        text = due_section(now) + "# Die Woche in Zahlen\nIn dieser Woche gab es keine bewerteten Chats.\n"
+        output.write_text(text, encoding="utf-8")
         result["report_path"] = str(output)
+        if send_mail:
+            result["mail"] = mail_weekly(label, text, now)
         return result
 
     def counts(items):
@@ -728,7 +738,33 @@ def run_weekly(db_path: Path, directory: Path, now: datetime | None = None) -> d
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(markdown + footer, encoding="utf-8")
     result["report_path"] = str(output)
+    if send_mail:
+        result["mail"] = mail_weekly(label, markdown + footer, now)
     return result
+
+
+def mail_weekly(label: str, report: str, now: datetime) -> bool:
+    """Wochenübersicht an das Team mailen, mit Direktlinks zu den fälligen Dateien."""
+    try:
+        try:
+            from backend import kb_store
+            from backend.jobs import notify_mail
+        except ImportError:
+            import kb_store
+            from jobs import notify_mail
+        if not notify_mail.configured():
+            return False
+        base = kb_store.kb_dir()
+        due = kb_store.due_overview(base, now.date()) if base else {}
+        links = [f"- {i['titel']}: {notify_mail.editor_link(i['pfad'])}"
+                 for key in ("abgelaufen", "bald", "termine_vorbei") for i in due.get(key, [])]
+        body = notify_mail.plain_text(report)
+        if links:
+            body += "\n\nDIREKT ZUR DATEI IM EDITOR\n" + "\n".join(links)
+        return notify_mail.send(notify_mail.subject_for(label, due), body)
+    except Exception:
+        LOGGER.warning("Wochenmail konnte nicht erstellt werden", exc_info=True)
+        return False
 
 
 def parse_since(value: str) -> datetime:
@@ -743,13 +779,15 @@ def main() -> int:
     parser.add_argument("--since", type=parse_since, help="einmaliger Rücklauf ab YYYY-MM-DD")
     parser.add_argument("--dry-run", action="store_true", help="nur passende Sessions zählen und auflisten")
     parser.add_argument("--weekly", action="store_true", help="Wochenzusammenfassung der letzten 7 Läufe schreiben")
+    parser.add_argument("--ohne-mail", action="store_true", help="Wochenübersicht nicht per Mail verschicken")
     parser.add_argument("--db", type=Path, default=database_path(), help=argparse.SUPPRESS)
     parser.add_argument("--review-dir", type=Path, default=report_dir(), help=argparse.SUPPRESS)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.weekly:
-        weekly = run_weekly(args.db, args.review_dir)
-        print(f"Woche {weekly['label']}: {weekly['chats']} Bewertungen; Bericht: {weekly['report_path'] or '–'}")
+        weekly = run_weekly(args.db, args.review_dir, send_mail=not args.ohne_mail)
+        mail = {True: "Mail gesendet", False: "keine Mail (nicht konfiguriert oder Fehler)"}.get(weekly.get("mail"), "keine Mail")
+        print(f"Woche {weekly['label']}: {weekly['chats']} Bewertungen; Bericht: {weekly['report_path'] or '–'}; {mail}")
         return 0
     result = run_review(args.db, args.review_dir, since=args.since, dry_run=args.dry_run)
     if args.dry_run:

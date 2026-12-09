@@ -401,3 +401,59 @@ class WeeklyDueSectionTests(unittest.TestCase):
             text = Path(result["report_path"]).read_text(encoding="utf-8")
             self.assertIn("Überfällig (1)", text)
             self.assertIn("Termine WS", text)
+
+    def test_weekly_mail_goes_to_team_with_editor_links(self):
+        review = load_module()
+        import smtplib
+        sent = []
+
+        class FakeSMTP:
+            def __init__(self, host, port, timeout=None): sent.append(("connect", host, port))
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def starttls(self, context=None): sent.append(("starttls",))
+            def login(self, user, pw): sent.append(("login", user))
+            def send_message(self, msg): sent.append(("msg", msg))
+
+        env = {"SMTP_USER": "wisdom-noreply@fau.de", "SMTP_PASSWORD": "x", "MAIL_TO": "team@fau.de"}
+        with tempfile.TemporaryDirectory() as tmp:
+            kb = Path(tmp) / "kb"; kb.mkdir()
+            (kb / "alt.md").write_text("---\npruefen_bis: 2026-01-31\n---\n# Termine WS\nx", encoding="utf-8")
+            old_smtp = smtplib.SMTP
+            smtplib.SMTP = FakeSMTP
+            os.environ.update(env, WISDOM_KB_DIR=str(kb))
+            try:
+                result = review.run_weekly(Path(tmp) / "db.sqlite", Path(tmp) / "rep", now=datetime(2026, 2, 2, 4, 0))
+            finally:
+                smtplib.SMTP = old_smtp
+                for k in list(env) + ["WISDOM_KB_DIR"]:
+                    os.environ.pop(k, None)
+        self.assertTrue(result["mail"])
+        self.assertEqual(sent[0], ("connect", "smtp-auth.fau.de", 587))
+        self.assertIn(("starttls",), sent)
+        msg = sent[-1][1]
+        self.assertEqual(msg["To"], "team@fau.de")
+        self.assertIn("1 überfällig", msg["Subject"])
+        body = msg.get_content()
+        self.assertIn("Termine WS", body)
+        self.assertIn("/internal/knowledge-base.html#alt.md", body)
+
+    def test_weekly_without_mail_config_sends_nothing(self):
+        review = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            result = review.run_weekly(Path(tmp) / "db.sqlite", Path(tmp) / "rep", now=datetime(2026, 2, 2, 4, 0))
+        self.assertFalse(result.get("mail"))
+
+    def test_weekly_lists_files_whose_dates_are_all_past(self):
+        review = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            kb = Path(tmp) / "kb"; kb.mkdir()
+            (kb / "alt.md").write_text("---\npruefen_bis: 2027-08-31\n---\n# Hochschulsport\nAnmeldung bis 15.03.2026", encoding="utf-8")
+            os.environ["WISDOM_KB_DIR"] = str(kb)
+            try:
+                text = review.due_section(datetime(2026, 12, 7, 4, 0))
+            finally:
+                os.environ.pop("WISDOM_KB_DIR", None)
+            self.assertIn("Alle Termine im Text vorbei (1)", text)
+            self.assertIn("Hochschulsport", text)
+            self.assertIn("15.03.2026", text)

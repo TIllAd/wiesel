@@ -209,12 +209,15 @@ async def get_file(path: str):
         "base_mtime": _mtime(target),
         "issues": [] if info["auto"] else kb_store.check(meta, body, relative=relative),
         "quelle_status": q,
+        "termine": None if info["auto"] or info["behavior"] else kb_store.date_summary(body, meta),
     }
 
 
 @router.post("/check")
 async def check_content(req: CheckRequest):
-    return {"issues": kb_store.check(_meta(req.verantwortlich, req.pruefen_bis), req.body, relative=req.path)}
+    meta = _meta(req.verantwortlich, req.pruefen_bis)
+    termine = None if kb_store.is_behavior(req.path) or kb_store.is_auto(req.path) else kb_store.date_summary(req.body, meta)
+    return {"issues": kb_store.check(meta, req.body, relative=req.path), "termine": termine}
 
 
 @router.put("/file")

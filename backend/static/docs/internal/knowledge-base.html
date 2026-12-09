@@ -56,6 +56,18 @@
   .btn-row { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
   .primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
   .primary:hover { background:var(--accent-2); border-color:var(--accent-2); color:#fff; }
+  .dates { padding:12px 18px; border-top:1px solid var(--line); }
+  .dates h3 { margin:0 0 4px; font-size:14px; }
+  .dates .grp { margin:8px 0 0; }
+  .dates .grp-label { font-size:12px; color:var(--muted-2); margin:0 0 5px; }
+  .dchips { display:flex; flex-wrap:wrap; gap:6px; }
+  .dchip { font-size:12px; padding:3px 9px; border-radius:999px; border:1px solid var(--line); background:var(--panel-2); white-space:nowrap; }
+  .dchip.spaeter { border-color:var(--st-ok); color:var(--st-ok); }
+  .dchip.bald { border-color:var(--st-bald); background:#fbf1de; color:#7a4d0c; }
+  .dchip.vorbei, .dchip.hist { color:var(--st-none); text-decoration:line-through; }
+  .dchip.ohne-jahr { border-style:dashed; border-color:var(--st-bald); }
+  .dchip.stand { color:var(--st-none); }
+  .dates .sugg { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px; font-size:13px; }
   .danger { color:var(--st-ab); }
   .tools { padding:0 18px 18px; display:grid; gap:12px; }
   .tool { border:1px solid var(--line); border-radius:12px; background:var(--panel-3); padding:13px 14px; }
@@ -173,6 +185,8 @@
       <ol><li>Datei links suchen und anklicken.</li><li>Text im linken Feld ändern. Rechts siehst du, wie es aussieht.</li><li>Bei Bedarf unten unter „Ausprobieren“ eine Frage stellen: WiSdom antwortet dann schon mit deinem Entwurf.</li><li>Kurz notieren, was du geändert hast, und <strong>Speichern</strong> klicken (oder Strg+S). Die Änderung gilt sofort.</li></ol>
       <h3>Felder „Verantwortlich“ und „Prüfen bis“</h3>
       <p>Trag ein, wer für die Infos zuständig ist und bis wann sie spätestens wieder geprüft werden müssen – bei Semesterterminen z. B. das Semesterende. Wird das Datum erreicht, wird die Datei gelb und dann rot. WiSdom benutzt die Datei weiter, sagt bei Terminen, Fristen und Beträgen daraus aber dazu, dass sie veraltet sein könnten. Die Wochenübersicht unter „Auffälligkeiten“ listet überfällige Dateien jeden Montag auf. Diese beiden Felder sieht WiSdom nicht.</p>
+      <h3>„Erkannte Termine“</h3>
+      <p>Unter dem Text zeigt der Editor alle Daten, die er im Text gefunden hat: grün = kommt noch, gelb = in den nächsten 30 Tagen, durchgestrichen = vorbei. Fehlt ein Termin in der Liste, ist er so geschrieben, dass er nicht erkannt wird – am sichersten immer mit Jahr, z. B. „15.03.2027“ oder „15. März 2027“. Daten ohne Jahr werden gestrichelt markiert: Bei jährlich gleichen Terminen ist das in Ordnung, sonst bitte das Jahr ergänzen. „Stand:“-Angaben zählen nicht als Termin. Mit „Als ‚Prüfen bis‘ übernehmen“ wird der letzte Termin im Text als Prüfdatum gesetzt. Liegen alle Termine einer Datei in der Vergangenheit, taucht sie montags in der Wochenübersicht auf – auch wenn das Prüfdatum noch nicht erreicht ist.</p>
       <h3>Formatierung (Markdown)</h3>
       <ul><li><code># Titel</code> – Überschrift der Datei (genau eine, ganz oben)</li><li><code>## Abschnitt</code> – Zwischenüberschrift</li><li><code>- Punkt</code> – Aufzählung</li><li><code>**fett**</code> – fett</li><li><code>[Linktext](https://…)</code> – Link</li><li><code>Quelle: https://…</code> – offizielle Seite. Wichtig: WiSdom verweist darauf, und nachts wird geprüft, ob sich die Seite geändert hat.</li></ul>
       <h3>„Quelle hat sich geändert“</h3>
@@ -331,6 +345,7 @@
         <div class="preview" id="preview"></div>
       </div>
       <div class="issues" id="issues"></div>
+      ${ro || beh ? '' : '<div class="dates" id="dates"></div>'}
       ${ro ? '' : `<div class="actions">
         <label>Was hast du geändert? (für den Verlauf)<input type="text" id="comment" placeholder="z. B. Sprechzeiten Prüfungsamt aktualisiert" /></label>
         <div class="btn-row"><button type="button" id="btn-reset">Verwerfen</button><button type="button" class="primary" id="btn-save">Speichern</button></div>
@@ -347,7 +362,7 @@
       </div>`;
 
     const body = $('#body');
-    renderPreview(); renderIssues(f.issues || []);
+    renderPreview(); renderIssues(f.issues || []); renderDates(f.termine);
     let t;
     body.addEventListener('input', () => { setDirty(true); renderPreview(); clearTimeout(t); t = setTimeout(runCheck, 600); });
     $('#btn-preview').onclick = () => { state.preview = !state.preview; renderEditor(); };
@@ -372,7 +387,36 @@
   function renderIssues(list) {
     $('#issues').innerHTML = list.length ? list.map(i => `<div class="issue ${i.level}">${esc(i.text)}</div>`).join('') : (state.current.auto ? '' : '<div class="small">Keine Auffälligkeiten.</div>');
   }
-  async function runCheck() { if (state.current.auto) return; try { renderIssues((await api('POST', '/api/kb/check', draft())).issues); } catch (_) {} }
+  async function runCheck() { if (state.current.auto) return; try { const r = await api('POST', '/api/kb/check', draft()); renderIssues(r.issues); renderDates(r.termine); } catch (_) {} }
+  function renderDates(t) {
+    const el = $('#dates'); if (!el) return;
+    if (!t) { el.innerHTML = ''; return; }
+    const items = t.termine || [];
+    const showDate = i => i.datum && (i.art === 'semester' || i.art === 'monat' || !/\d{4}/.test(i.text));
+    const chip = i => `<span class="dchip ${i.status}${i.historisch ? ' hist' : ''}" title="${i.datum ? fmtDate(i.datum) : 'Jahr fehlt'}${i.historisch ? ' – liegt über zwei Jahre zurück, zählt nicht' : ''}">${esc(i.text)}${showDate(i) ? ' → ' + fmtDate(i.datum) : ''}</span>`;
+    const grp = (label, list) => list.length ? `<div class="grp"><div class="grp-label">${label}</div><div class="dchips">${list.map(chip).join('')}</div></div>` : '';
+    const dated = items.filter(i => i.datum && i.status !== 'stand');
+    const noYear = items.filter(i => i.status === 'ohne-jahr');
+    const stand = items.filter(i => i.status === 'stand');
+    let html = '<h3>Erkannte Termine</h3>';
+    if (!dated.length && !noYear.length) {
+      html += '<p class="small" style="margin:0">Im Text wurden keine Termine erkannt. Enthält die Datei Fristen, schreib sie mit Jahr (z. B. „15.03.2027“ oder „15. März 2027“) – dann zählen sie für die Ampel und die Wochenübersicht.</p>';
+    } else {
+      html += '<p class="small" style="margin:0">Diese Daten hat das System im Text gefunden. <strong>Fehlt ein Termin?</strong> Dann ist er so geschrieben, dass er nicht erkannt wird – am sichersten mit Jahr, z. B. „15.03.2027“. Grün = kommt noch, gelb = in den nächsten 30 Tagen, durchgestrichen = vorbei.</p>';
+      html += grp('Termine', dated);
+      html += grp('Ohne Jahr – gilt das jedes Jahr? Sonst Jahr ergänzen, sonst fällt im nächsten Jahr nicht auf, dass der Termin veraltet ist.', noYear);
+    }
+    html += grp('Datenstand („Stand:“, „Gecrawlt am“ …) – zählt nicht als Termin', stand);
+    const due = $('#m-due') ? $('#m-due').value : '';
+    if (t.vorschlag) {
+      html += `<div class="sugg"><span>Letzter Termin im Text: <strong>${fmtDate(t.vorschlag)}</strong>. Spätestens dann sollte jemand die Datei prüfen.</span>${due === t.vorschlag ? '' : '<button type="button" id="btn-due-sugg">Als „Prüfen bis“ übernehmen</button>'}</div>`;
+    } else if (t.alle_vorbei) {
+      html += `<div class="sugg"><span>Alle Termine liegen in der Vergangenheit (letzter: <strong>${fmtDate(t.letzter)}</strong>). Inhalt aktualisieren oder alte Termine entfernen.</span></div>`;
+    }
+    el.innerHTML = html;
+    const b = $('#btn-due-sugg');
+    if (b) b.onclick = () => { $('#m-due').value = t.vorschlag; setDirty(true); runCheck(); };
+  }
 
   async function save() {
     const d = draft();

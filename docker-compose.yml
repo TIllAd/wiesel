@@ -1,13 +1,15 @@
-version: '3.8'
-
 services:
   wiesel-backend:
     container_name: wiesel-backend
+    # Nach einem Neustart der VM (z. B. Sicherheitsupdates) automatisch wieder hochfahren.
+    restart: unless-stopped
     build:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "8001:8001"
+      # Nur lokal erreichbar: Von außen kommt der Verkehr ausschließlich über den
+      # Cloudflare-Tunnel (cloudflared auf der VM verbindet sich mit localhost:8001).
+      - "127.0.0.1:8001:8001"
     env_file:
       - ./backend/.env
     environment:
@@ -26,7 +28,7 @@ services:
       - ./system-prompt.md:/system-prompt.md
       # Chat-review artifacts contain operational metadata and must never enter Git.
       - ${WISDOM_CHAT_REVIEW_DIR:-${HOME}/wiesel-reports}:/app/reports
-    command: uvicorn backend.main:app --host 0.0.0.0 --port 8001 --reload
+    command: uvicorn backend.main:app --host 0.0.0.0 --port 8001
     networks:
       - wiesel-network
     healthcheck:
