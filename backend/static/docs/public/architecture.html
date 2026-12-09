@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Wisdom · Architektur</title>
+<title>WiSdom · Architektur</title>
 <style>
   :root {
     --bg:#f4f1ea;
@@ -67,7 +67,7 @@
   .terminal { min-height:202px; border:1px solid var(--line); border-radius:10px; background:#fffaf0; padding:12px; color:var(--muted-2); font:12px/1.75 var(--mono); overflow:auto; }
   .terminal .active { color:var(--text); }
   .terminal .ok { color:var(--ok); font-weight:800; }
-  .terminal .ok::before { content:"✓ Gespeichert: "; }
+  .terminal .ok::before { content:"✓ "; }
   .terminal .warn { color:var(--accent-2); font-weight:800; }
   .terminal .warn::before { content:"Hinweis: "; }
 
@@ -90,13 +90,20 @@
   .card p { margin:0; color:var(--muted); font-size:13px; line-height:1.55; }
   .status { margin:18px 0 0; color:var(--muted); font:12px/1.5 var(--mono); }
 
+  .night { margin-top:26px; }
+  .night-title { margin:0 0 12px; font-family:var(--serif); font-size:24px; font-weight:400; }
+  .jobs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+  .job { border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:13px 14px; }
+  .job .when { display:inline-block; margin-bottom:8px; padding:3px 8px; border-radius:999px; background:var(--accent-soft); color:var(--accent-2); font:700 11px/1.4 var(--mono); }
+  .job b { display:block; margin-bottom:4px; font-size:14px; }
+  .job p { margin:0; color:var(--muted); font-size:13px; line-height:1.5; }
   @media (max-width:900px) {
     main { padding:24px 12px 42px; }
     .topbar { display:block; }
     .pill { display:inline-block; margin-top:14px; }
     .loop-grid { grid-template-columns:1fr; }
     .diagram { height:430px; }
-    .explain { grid-template-columns:1fr; }
+    .explain, .jobs { grid-template-columns:1fr; }
   }
 </style>
 </head>
@@ -105,18 +112,18 @@
   <div class="topbar">
     <div>
       <p class="eyebrow">Technische Architektur</p>
-      <h1>Wisdom Query Loop</h1>
-      <p class="lead">Eine öffentliche Demo des Nachrichtenwegs: Die Website sendet, der Server baut Kontext, Claude antwortet, SQLite protokolliert intern. Kein Live-Dashboard, kein echter API-Call — nur die erklärbare Mechanik.</p>
+      <h1>So beantwortet WiSdom eine Frage</h1>
+      <p class="lead">Der Weg einer Frage in sieben Schritten: Die Website sendet, der Server prüft und baut den Prompt aus der kompletten Wissensbasis, Claude antwortet, die Datenbank speichert den Chat für 30 Tage. Darunter, was nachts im Hintergrund passiert.</p>
     </div>
-    <div class="pill">Öffentliche Website · Server · Wissen · Claude · Datenbank</div>
+    <div class="pill">Chat · Server · Wissensbasis · Claude · Datenbank</div>
   </div>
 
   <section class="loop-card" aria-label="Interaktive Architektur-Demo">
     <div class="loop-grid">
       <div class="pane">
-        <div class="pane-label">query_loop()</div>
+        <div class="pane-label">Weg einer Frage</div>
         <div class="diagram">
-          <svg viewBox="0 0 640 470" role="img" aria-label="Wisdom Query Loop als ruhiger linearer Ablauf">
+          <svg viewBox="0 0 640 470" role="img" aria-label="Weg einer Frage als linearer Ablauf">
             <defs>
               <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
                 <path d="M0,0 L0,6 L8,3 z" fill="#b7aa98"></path>
@@ -142,7 +149,7 @@
             <path class="edge" id="e-return-db" d="M190 304 C280 390 390 390 470 356"></path>
 
             <text class="edge-label" x="206" y="104">Frage</text>
-            <text class="edge-label" x="410" y="148">Abruf</text>
+            <text class="edge-label" x="410" y="148">laden</text>
             <text class="edge-label" x="405" y="205">Kontext</text>
             <text class="edge-label" x="410" y="234">Prompt</text>
             <text class="edge-label" x="208" y="274">Antwort</text>
@@ -150,32 +157,32 @@
 
             <g class="node active" id="n-chat">
               <rect x="52" y="91" width="138" height="50" rx="8"></rect>
-              <text x="121" y="112" text-anchor="middle">Öffentliche Website</text>
-              <text class="sub" x="121" y="128" text-anchor="middle">Chat-Oberfläche</text>
+              <text x="121" y="112" text-anchor="middle">Chat</text>
+              <text class="sub" x="121" y="128" text-anchor="middle">anonym, ohne Login</text>
             </g>
 
             <g class="node" id="n-server">
               <rect x="250" y="91" width="140" height="50" rx="8"></rect>
-              <text x="320" y="112" text-anchor="middle">FastAPI Server</text>
-              <text class="sub" x="320" y="128" text-anchor="middle">Kontrollstelle</text>
+              <text x="320" y="112" text-anchor="middle">Server (RRZE)</text>
+              <text class="sub" x="320" y="128" text-anchor="middle">prüft, baut Prompt</text>
             </g>
 
             <g class="node" id="n-kb">
               <rect x="470" y="149" width="120" height="50" rx="8"></rect>
-              <text x="530" y="170" text-anchor="middle">Wissen</text>
-              <text class="sub" x="530" y="186" text-anchor="middle">Markdown</text>
+              <text x="530" y="170" text-anchor="middle">Wissensbasis</text>
+              <text class="sub" x="530" y="186" text-anchor="middle">alle ~70 Dateien</text>
             </g>
 
             <g class="node" id="n-claude">
               <rect x="470" y="233" width="120" height="50" rx="8"></rect>
               <text x="530" y="254" text-anchor="middle">Claude</text>
-              <text class="sub" x="530" y="270" text-anchor="middle">Antworttext</text>
+              <text class="sub" x="530" y="270" text-anchor="middle">Haiku, mit Cache</text>
             </g>
 
             <g class="node" id="n-db">
               <rect x="470" y="331" width="120" height="50" rx="8"></rect>
-              <text x="530" y="352" text-anchor="middle">SQLite</text>
-              <text class="sub" x="530" y="368" text-anchor="middle">intern</text>
+              <text x="530" y="352" text-anchor="middle">Datenbank</text>
+              <text class="sub" x="530" y="368" text-anchor="middle">30 Tage, intern</text>
             </g>
 
             <g class="node" id="n-return">
@@ -190,14 +197,14 @@
       </div>
 
       <div class="pane side">
-        <div class="pane-label">messages[]</div>
+        <div class="pane-label">Was Claude bekommt</div>
         <div class="message-stack" id="messages">
-          <div class="msg user"><strong>user</strong><span>Wo finde ich mein Modulhandbuch?</span></div>
+          <div class="msg user"><strong>Frage</strong><span>Wo finde ich mein Modulhandbuch?</span></div>
         </div>
         <div>
-          <div class="state-line" id="state-line">messages[]: 1 Eintrag · Schritt 1/7</div>
+          <div class="state-line" id="state-line">1 Eintrag · Schritt 1/7</div>
           <div class="readout">
-            <div class="terminal" id="terminal"><span class="active">1. Öffentliche Website: Nutzerfrage gesendet.</span></div>
+            <div class="terminal" id="terminal"><span class="active">1. Chat: Frage gesendet.</span></div>
           </div>
         </div>
       </div>
@@ -212,37 +219,50 @@
       </div>
       <div class="progress"><div class="dots" id="dots"></div><span id="step-count">1/7</span></div>
     </div>
-    <div class="caption" id="caption"><b>1/7:</b> Eine Nachricht startet auf der öffentlichen Website.</div>
+    <div class="caption" id="caption"><b>1/7:</b> Eine Frage startet im Chat.</div>
   </section>
 
   <section class="explain" aria-label="Architektur in Kurzform">
     <article class="card">
+      <h2>Alles statt Suche</h2>
+      <p>WiSdom sucht nicht nach passenden Textstellen. Claude bekommt bei jeder Frage die komplette Wissensbasis. Ein Prompt-Cache hält das günstig: ein Chat kostet rund einen Cent.</p>
+    </article>
+    <article class="card">
+      <h2>Das Team pflegt selbst</h2>
+      <p>Was WiSdom weiß, steht in Textdateien, die das Team im internen Bereich bearbeitet. Gespeichert heißt sofort live, jeder frühere Stand bleibt erhalten. Ton und Regeln stehen in zwei eigenen Dateien.</p>
+    </article>
+    <article class="card">
       <h2>Ein Vermittler</h2>
-      <p>Der Chat spricht nicht direkt mit Claude, Datenbank oder Wissensbasis. Der FastAPI-Server bleibt die Kontrollstelle.</p>
-    </article>
-    <article class="card">
-      <h2>Begrenzter Kontext</h2>
-      <p>Claude bekommt nur Nachricht, System-Prompt und relevante Wissensbasis. Kein Zugriff auf interne Tabellen oder Systeme.</p>
-    </article>
-    <article class="card">
-      <h2>Interne Auswertung</h2>
-      <p>SQLite speichert Verlauf und Metadaten projektintern, damit Lücken, Kosten und Auffälligkeiten geprüft werden können.</p>
+      <p>Der Chat spricht nie direkt mit Claude oder der Datenbank. Der Server prüft jede Anfrage (Limits, Tagesbudget) und gibt Claude nur Frage, Regeln und Wissensbasis, keinen Zugriff auf andere Systeme.</p>
     </article>
   </section>
 
-  <p class="status">Stand Juli 2026 · Öffentliche Kurzfassung der Wisdom-Architektur</p>
+  <section class="night" aria-label="Was im Hintergrund passiert">
+    <p class="eyebrow">Im Hintergrund</p>
+    <h2 class="night-title">Was nachts und montags passiert</h2>
+    <div class="jobs">
+      <div class="job"><span class="when">jederzeit</span><b>Editor</b><p>Das Team ändert die Wissensbasis im Browser. Der Editor zeigt erkannte Termine und färbt Dateien gelb oder rot, wenn sie geprüft werden müssen.</p></div>
+      <div class="job"><span class="when">03:15</span><b>Chat-Review</b><p>Claude liest die Chats des Vortags und fasst Wissenslücken, falsche Antworten und heikle Fälle zusammen.</p></div>
+      <div class="job"><span class="when">04:30</span><b>Backups</b><p>Datenbank und Wissensbasis werden gesichert.</p></div>
+      <div class="job"><span class="when">04:45</span><b>Quellen-Wächter</b><p>Prüft, ob sich die offiziellen Seiten hinter den Wissensdateien geändert haben, und meldet das im Editor.</p></div>
+      <div class="job"><span class="when">05:30</span><b>Crawler</b><p>Mensaplan, Wetter, ÖPNV und FAU-Meldungen werden neu geholt. Älter als zwei Tage, bekommt WiSdom sie nicht mehr.</p></div>
+      <div class="job"><span class="when">Mo 04:00</span><b>Wochenübersicht</b><p>Fällige Prüfungen der Wissensbasis plus Zusammenfassung der Chats, im internen Bereich und per Mail an das Team.</p></div>
+    </div>
+  </section>
+
+  <p class="status">Öffentliche Kurzfassung der WiSdom-Architektur · Ausführlich im Repository unter docs/ARCHITECTURE.de.md</p>
 </main>
 
 <script>
 (() => {
   const steps = [
-    { node:'chat', edge:null, x:121, y:116, caption:'Eine Nachricht startet auf der öffentlichen Website.', log:'Öffentliche Website: Nutzerfrage gesendet.', messages:1 },
-    { node:'server', edge:'e-chat-server', x:320, y:116, caption:'Der FastAPI-Server nimmt die Anfrage an und bleibt die Schleuse.', log:'POST /api/chat · Anfrage validiert.', messages:2 },
-    { node:'kb', edges:['e-server-kb','e-kb-server'], x:530, y:174, caption:'Der Server ruft die Wissensbasis ab; der Kontext kommt zurück zum Server.', log:'system-prompt.md + knowledge_base/*.md als Kontext geladen.', cls:'warn', messages:3 },
-    { node:'claude', edge:'e-server-claude', x:530, y:258, caption:'Claude bekommt nur das vorbereitete Kontextpaket.', log:'Claude formuliert Antwort aus begrenztem Kontext.', messages:4 },
-    { node:'server', edge:'e-claude-server', x:320, y:116, caption:'Die Antwort geht erst zurück zum Server.', log:'assistant_message empfangen und geprüft.', cls:'ok', messages:4 },
-    { node:'return', edge:'e-server-return', x:121, y:286, caption:'Die öffentliche Website zeigt die fertige Antwort an.', log:'Antwort an die öffentliche Website zurückgegeben.', cls:'ok', messages:4 },
-    { node:'db', edge:'e-return-db', x:530, y:356, caption:'Erst danach speichert Wisdom Verlauf und Metadaten intern in SQLite.', log:'SQLite speichert Session, Nutzung und Feedback-Marker.', cls:'ok', messages:4 }
+    { node:'chat', edge:null, x:121, y:116, caption:'Eine Frage startet im Chat. Wer fragt, bleibt anonym: kein Login, keine Namen.', log:'Chat: Frage gesendet.', messages:1 },
+    { node:'server', edge:'e-chat-server', x:320, y:116, caption:'Der Server beim RRZE nimmt die Anfrage an und prüft Sitzung, Anfrage-Limits und das Tagesbudget.', log:'Anfrage angenommen; Limits und Tagesbudget geprüft.', messages:2 },
+    { node:'kb', edges:['e-server-kb','e-kb-server'], x:530, y:174, caption:'Der Server lädt System-Prompt, Zusatzregeln und die komplette Wissensbasis. Überfällige Dateien bekommen einen Hinweis, dass sie veraltet sein können.', log:'Prompt gebaut: Ton + Regeln + komplette Wissensbasis.', messages:3 },
+    { node:'claude', edge:'e-server-claude', x:530, y:258, caption:'Claude bekommt das fertige Paket. Die Wissensbasis liegt im Prompt-Cache, deshalb kostet eine Antwort nur rund einen Cent.', log:'Claude formuliert die Antwort aus der Wissensbasis.', messages:4 },
+    { node:'server', edge:'e-claude-server', x:320, y:116, caption:'Die Antwort geht zuerst zurück an den Server, nicht direkt in den Chat.', log:'Antwort beim Server angekommen.', cls:'ok', messages:4 },
+    { node:'return', edge:'e-server-return', x:121, y:286, caption:'Der Chat zeigt die Antwort an. Studierende können sie über einen Knopf melden, wenn etwas nicht stimmt.', log:'Antwort im Chat angezeigt.', cls:'ok', messages:4 },
+    { node:'db', edge:'e-return-db', x:530, y:356, caption:'Danach speichert der Server den Chat für 30 Tage (gemeldete 90 Tage). Nachts wertet das Chat-Review ihn aus.', log:'Chat gespeichert; Löschung nach 30 Tagen.', cls:'ok', messages:4 }
   ];
 
   const nodeIds = ['chat','server','kb','claude','db','return'];
@@ -270,14 +290,14 @@
 
   function renderMessages(count, index) {
     const all = [
-      '<div class="msg user"><strong>user</strong><span>Wo finde ich mein Modulhandbuch?</span></div>',
-      '<div class="msg server"><strong>server</strong><span>Anfrage angenommen</span></div>',
-      '<div class="msg server"><strong>context</strong><span>Prompt + Wissensbasis geladen</span></div>',
-      '<div class="msg assistant"><strong>assistant</strong><span>Antwort wird an den Chat zurückgegeben.</span></div>'
+      '<div class="msg user"><strong>Frage</strong><span>Wo finde ich mein Modulhandbuch?</span></div>',
+      '<div class="msg server"><strong>Server</strong><span>Anfrage geprüft</span></div>',
+      '<div class="msg server"><strong>Kontext</strong><span>System-Prompt + Zusatzregeln + komplette Wissensbasis</span></div>',
+      '<div class="msg assistant"><strong>Antwort</strong><span>„Das Modulhandbuch findest du auf der Seite deines Studiengangs …“</span></div>'
     ];
     messages.innerHTML = all.slice(0, count).join('');
     const entryLabel = count === 1 ? 'Eintrag' : 'Einträge';
-    stateLine.textContent = 'messages[]: ' + count + ' ' + entryLabel + ' · Schritt ' + (index + 1) + '/' + steps.length;
+    stateLine.textContent = count + ' ' + entryLabel + ' · Schritt ' + (index + 1) + '/' + steps.length;
   }
 
   function renderLog(index) {

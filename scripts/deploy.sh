@@ -2,7 +2,7 @@
 # Update auf der VM einspielen: neuesten Stand holen, Container neu bauen und starten.
 # Aufruf: ~/wiesel/scripts/deploy.sh
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$(readlink -f "$0")")/.."
 git pull --ff-only
 docker compose up -d --build --remove-orphans
 # Der Code ist als Ordner eingebunden; ein Neustart stellt sicher, dass er neu geladen wird.
