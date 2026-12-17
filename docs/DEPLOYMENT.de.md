@@ -152,6 +152,7 @@ Alle liegen in `~/wiesel/scripts/` und sind für Leute ohne Linux-Erfahrung geda
 | `pause.sh ["Text"]` | Not-Aus: Der Chat antwortet nur noch mit einem festen Hinweis, Claude wird nicht gefragt. Für den Fall, dass WiSdom zu einem Thema Falsches sagt, bis die Wissensbasis korrigiert ist. |
 | `weiter.sh` | Hebt den Not-Aus auf. |
 | `deploy.sh` | Neue Programmversion von GitHub einspielen. |
+| `server-update.sh` | Ubuntu-Updates einspielen (zweimal im Jahr), fragt bei Bedarf nach einem Neustart. Sicherheitsupdates laufen ohnehin nachts automatisch (`unattended-upgrades`, Neustart bei Bedarf um 02:30 über `/etc/apt/apt.conf.d/52wiso-neustart`). |
 
 ## Logs und Fehleranalyse
 
