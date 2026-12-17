@@ -34,7 +34,7 @@
   .ed-head { padding:16px 18px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:14px; align-items:flex-start; flex-wrap:wrap; }
   .ed-head h2 { margin:0 0 3px; font-size:22px; }
   .path { font-family:var(--mono); font-size:12px; color:var(--muted); }
-  .meta-row { display:grid; grid-template-columns:minmax(0,1fr) 210px auto; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); align-items:end; }
+  .meta-row { display:grid; grid-template-columns:210px auto; justify-content:start; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); align-items:end; }
   .quick-dates { display:flex; gap:6px; }
   .quick-dates button { padding:7px 8px; font-size:12px; }
   .banner { margin:12px 18px 0; padding:10px 13px; border-radius:10px; font-size:13px; line-height:1.5; border:1px solid var(--line); background:var(--panel-2); display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
@@ -183,10 +183,10 @@
       <p>Jede Datei ist ein Thema (z. B. „Prüfungsanmeldung“). WiSdom liest bei jeder Frage <strong>alle</strong> Dateien. Was hier steht, sagt WiSdom – was hier fehlt, weiß WiSdom nicht.</p>
       <h3>Eine Info ändern</h3>
       <ol><li>Datei links suchen und anklicken.</li><li>Text im linken Feld ändern. Rechts siehst du, wie es aussieht.</li><li>Bei Bedarf unten unter „Ausprobieren“ eine Frage stellen: WiSdom antwortet dann schon mit deinem Entwurf.</li><li>Kurz notieren, was du geändert hast, und <strong>Speichern</strong> klicken (oder Strg+S). Die Änderung gilt sofort.</li></ol>
-      <h3>Die Ampel: „Prüfen bis“ und „Verantwortlich“</h3>
-      <p>Jede Datei hat oben zwei Felder: wer für die Infos zuständig ist und bis wann sie spätestens wieder geprüft werden müssen. Das Datum setzt ihr selbst, passend zum Inhalt: bei Semesterterminen z. B. das Semesterende, bei Dingen, die sich selten ändern, ein Jahr später. Danach zeigt der Punkt vor jeder Datei, wie es steht:</p>
+      <h3>Die Ampel: „Prüfen bis“</h3>
+      <p>Jede Datei hat oben das Feld „Prüfen bis“: bis wann die Infos spätestens wieder geprüft werden müssen. Das Datum setzt ihr selbst, passend zum Inhalt: bei Semesterterminen z. B. das Semesterende, bei Dingen, die sich selten ändern, ein Jahr später. Danach zeigt der Punkt vor jeder Datei, wie es steht:</p>
       <ul><li><strong>Grün</strong> – aktuell, das Prüfdatum ist noch über 30 Tage entfernt.</li><li><strong>Gelb</strong> – bald prüfen, das Prüfdatum ist in den nächsten 30 Tagen.</li><li><strong>Rot</strong> – überfällig. WiSdom benutzt die Datei weiter, sagt bei Terminen, Fristen und Beträgen daraus aber dazu, dass sie veraltet sein könnten.</li><li><strong>Grau</strong> – kein Prüfdatum eingetragen. Bitte nachtragen.</li></ul>
-      <p>Datei geprüft und noch richtig? Einfach ein neues „Prüfen bis“ setzen und speichern. Jeden Montag listet die Wochenübersicht (unter „Auffälligkeiten“ und per Mail) alle Dateien, die überfällig sind oder in den nächsten 14 Tagen fällig werden. Diese beiden Felder sieht WiSdom selbst nicht.</p>
+      <p>Datei geprüft und noch richtig? Einfach ein neues „Prüfen bis“ setzen und speichern. Jeden Montag listet die Wochenübersicht (unter „Auffälligkeiten“ und per Mail) alle Dateien, die überfällig sind oder in den nächsten 14 Tagen fällig werden. Das Datum sieht WiSdom selbst nicht.</p>
       <h3>Formatierung (Markdown)</h3>
       <ul><li><code># Titel</code> – Überschrift der Datei (genau eine, ganz oben)</li><li><code>## Abschnitt</code> – Zwischenüberschrift</li><li><code>- Punkt</code> – Aufzählung</li><li><code>**fett**</code> – fett</li><li><code>[Linktext](https://…)</code> – Link</li><li><code>Quelle: https://…</code> – offizielle Seite. Wichtig: WiSdom verweist darauf, und nachts wird geprüft, ob sich die Seite geändert hat.</li></ul>
       <h3>„Quelle hat sich geändert“</h3>
@@ -212,7 +212,6 @@
     <div class="grid-f">
       <label>Titel<input type="text" id="new-title" required minlength="2" placeholder="z. B. Urlaubssemester" /></label>
       <label>Ordner<select id="new-folder"></select></label>
-      <label>Verantwortlich<input type="text" id="new-owner" placeholder="z. B. Studienbüro" /></label>
       <label>Prüfen bis<input type="date" id="new-due" /></label>
     </div>
     <div class="btn-row"><button type="button" id="new-cancel">Abbrechen</button><button type="submit" class="primary">Anlegen</button></div>
@@ -353,7 +352,6 @@
         <div class="btn-row"><button type="button" id="btn-preview" class="${state.preview ? 'active' : ''}">Vorschau</button><button type="button" id="btn-hist">Verlauf</button>${ro || beh ? '' : '<button type="button" id="btn-del" class="danger">Löschen</button>'}</div>
       </div>
       ${ro || beh ? '' : `<div class="meta-row">
-        <label>Verantwortlich (Person oder Stelle)<input type="text" id="m-owner" value="${esc(f.verantwortlich)}" placeholder="z. B. Studienbüro WiSo" /></label>
         <label>Prüfen bis<input type="date" id="m-due" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(f.pruefen_bis) ? f.pruefen_bis : '')}" /></label>
         <div class="quick-dates"><button type="button" data-m="6">+6 Monate</button><button type="button" data-m="12">+1 Jahr</button></div>
       </div>`}
@@ -392,7 +390,7 @@
     if (ro) return;
     $('#btn-probe-draft').onclick = () => probe(true);
     if (!beh) {
-      ['#m-owner', '#m-due'].forEach(s => $(s).addEventListener('input', () => { setDirty(true); runCheck(); }));
+      ['#m-due'].forEach(s => $(s).addEventListener('input', () => { setDirty(true); runCheck(); }));
       document.querySelectorAll('.quick-dates button').forEach(b => b.onclick = () => { $('#m-due').value = isoPlus(+b.dataset.m); setDirty(true); runCheck(); });
       $('#btn-del').onclick = del;
     }
@@ -400,7 +398,7 @@
     $('#btn-reset').onclick = () => { if (confirmLeave()) openFile(f.path, true); };
   }
   function setDirty(v) { state.dirty = v; const b = $('#btn-save'); if (b) b.textContent = v ? 'Speichern •' : 'Speichern'; }
-  function draft() { return { path: state.current.path, body: $('#body').value, verantwortlich: $('#m-owner') ? $('#m-owner').value : '', pruefen_bis: $('#m-due') ? $('#m-due').value : '' }; }
+  function draft() { return { path: state.current.path, body: $('#body').value, verantwortlich: state.current.verantwortlich || '', pruefen_bis: $('#m-due') ? $('#m-due').value : '' }; }
   function renderPreview() { $('#preview').innerHTML = renderMarkdown($('#body').value); }
   function renderIssues(list) {
     $('#issues').innerHTML = list.length ? list.map(i => `<div class="issue ${i.level}">${esc(i.text)}</div>`).join('') : (state.current.auto ? '' : '<div class="small">Keine Auffälligkeiten.</div>');
@@ -485,14 +483,14 @@
   $('#btn-new').onclick = () => {
     if (!confirmLeave()) return;
     $('#new-folder').innerHTML = state.folders.map(f => `<option value="${esc(f)}">${f ? esc(f) : 'Allgemein (oberste Ebene)'}</option>`).join('');
-    $('#new-title').value = ''; $('#new-owner').value = ''; $('#new-due').value = isoPlus(12);
+    $('#new-title').value = ''; $('#new-due').value = isoPlus(12);
     $('#dlg-new').showModal();
   };
   $('#new-cancel').onclick = () => $('#dlg-new').close();
   $('#new-form').addEventListener('submit', async e => {
     e.preventDefault();
     try {
-      const r = await api('POST', '/api/kb/new', { title: $('#new-title').value, folder: $('#new-folder').value, verantwortlich: $('#new-owner').value, pruefen_bis: $('#new-due').value });
+      const r = await api('POST', '/api/kb/new', { title: $('#new-title').value, folder: $('#new-folder').value, pruefen_bis: $('#new-due').value });
       $('#dlg-new').close(); await loadFiles(); state.dirty = false; openFile(r.path, true); toast('Angelegt – jetzt Inhalt eintragen und speichern.');
     } catch (err) { toast(err.message, true); }
   });

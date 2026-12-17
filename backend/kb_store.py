@@ -509,8 +509,6 @@ def check(meta: dict, body: str, today: Optional[date] = None, relative: str = "
         add("hinweis", f"Alle erkannten Termine in dieser Datei liegen in der Vergangenheit (letzter: {date.fromisoformat(dates['letzter']):%d.%m.%Y}). Ist der Inhalt noch aktuell?")
     elif dates["pruefen_nach_letztem"]:
         add("hinweis", f"Das „Prüfen bis“-Datum liegt nach dem letzten Termin im Text ({date.fromisoformat(dates['letzter_konkret']):%d.%m.%Y}). Danach stehen hier nur noch vergangene Termine – früher prüfen?")
-    if not (meta.get("verantwortlich") or "").strip():
-        add("hinweis", "Keine verantwortliche Person/Stelle eingetragen.")
     if not any(line.startswith("# ") for line in (body or "").splitlines()):
         add("hinweis", "Keine Überschrift (Zeile mit „# “ am Anfang) – die erste Überschrift ist der Titel.")
     placeholders = sorted({m.group(0) for m in _PLACEHOLDER_RE.finditer(body or "")})
