@@ -32,6 +32,24 @@ Team ──► interner Bereich (Cloudflare Access) ┘          ▲
 | Interner Bereich | Cloudflare Access (Login mit FAU-Adresse) |
 | Nächtliche Jobs | Chat-Auswertung, Quellen-Wächter, Mensa/Wetter/ÖPNV/FAU-News, Backups |
 
+## Aufbau des Repositorys
+
+```text
+backend/
+  main.py            Web-Server: Chat, interner Bereich, Admin-APIs
+  kb_store.py        Wissensbasis lesen, prüfen, Termine erkennen, Prompt bauen
+  routers/           Editor-API für die Wissensbasis
+  jobs/              nächtliche Jobs: Chat-Review, Quellen-Wächter, Crawler, Wochenmail
+  crawlers/          Mensa, Wetter, ÖPNV, FAU Aktuell
+  static/            Chat-Oberfläche, interner Bereich, Rechtstexte
+knowledge_base/      Ausgangsstand der Wissensbasis (live liegt sie auf der VM in ~/wisdom-kb)
+system-prompt.md     Ausgangsstand des System-Prompts (live im Editor bearbeitbar)
+scripts/            auf der VM: deploy.sh (Update), diagnose.sh (Problemsuche),
+                     neustart.sh, pause.sh / weiter.sh (Not-Aus)
+tests/               automatische Tests (python -m pytest)
+docs/                Architektur und Betrieb
+```
+
 ## Projektgeschichte
 
 Gestartet als RAG-Prototyp (ChromaDB, BM25, OpenAI) und als LTI-Tool in StudOn. Beides wurde ersetzt: die Vektorsuche durch eine frei editierbare Wissensbasis im Kontext, die StudOn-Einbettung durch eine eigenständige Website, die auch mobil gut funktioniert. Seit November 2026 pflegt das Team Inhalte und Verhalten selbst.

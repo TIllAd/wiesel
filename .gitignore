@@ -33,10 +33,6 @@ ehthumbs.db
 *.sqlite3
 /data/
 /backend/.env
-/frontend/.env
-/frontend/node_modules/
-/frontend/dist/
-/frontend/build/
 
 # Logs
 *.log
@@ -44,7 +40,6 @@ logs/
 
 # Dependencies
 /backend/venv/
-/frontend/node_modules/
 
 # Secrets
 .env
@@ -63,10 +58,8 @@ knowledge_base/oepnv-heute.md
 knowledge_base/fau-aktuell.md
 
 
-# Generated reports / local analytics
+# Lokale Berichte/Exporte (können echte Chats enthalten)
 reports/
-backend/reports/
-backend/analytics/
 wiesel-reports/
 
 *.db
@@ -74,8 +67,7 @@ wiesel-reports/
 *.db-wal
 *.json
 
-#Sonstiges 
-*.ps1
 # Vom Editor verwaltet (System-Prompt/Regeln, Quellen-Wächter) – lebt auf der VM, nicht in Git
 knowledge_base/_wisdom/
 knowledge_base/.quellen-status.json
+knowledge_base/.pause

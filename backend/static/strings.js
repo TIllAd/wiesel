@@ -1,7 +1,7 @@
 // Global UI translations for chat.html. Loaded before the main inline script.
 window.STRINGS = {
   de: {
-    noSession: '⚠️ Kein Session-Token. Klick hier für einen frischen Test-Chat.',
+    noSession: '⚠️ Sitzung abgelaufen. Lade die Seite neu, um einen neuen Chat zu starten.',
     sessionRequired: 'Kein aktiver Chat. Lade die Seite neu, um einen neuen Chat zu starten.',
     pageTitle: 'Wisdom – Dein Studienbegleiter',
     wisdomAlt: 'Wisdom',
@@ -10,11 +10,11 @@ window.STRINGS = {
     hsub: 'Dein Kompass durch die WiSo',
     homeLink: 'Zur WiSo-Startseite',
 
-    flagBtn: 'Testfall markieren',
-    flagHint: 'Für Mentor:innen: auffällige oder unklare Antworten für die Auswertung markieren.',
-    flagBtnMarked: 'Chat als Auffälligkeit markiert',
+    flagBtn: 'Antwort melden',
+    flagHint: 'Falsche, unklare oder fehlende Antwort? Melde sie, damit das Team die Infos prüfen kann.',
+    flagBtnMarked: 'Danke, Antwort gemeldet',
     flagBtnFailed: 'Markierung fehlgeschlagen',
-    flagMenuTitle: 'Testfall für Mentor:innen markieren',
+    flagMenuTitle: 'Antwort melden',
     flagMenuText: 'Damit wird der komplette Chat für die spätere Auswertung gespeichert. Wähle den Grund für die Auffälligkeit.',
     flagReasonPrompt: 'Was ist auffällig?',
     flagReasonIncorrect: 'Falsche Information',
@@ -100,7 +100,7 @@ window.STRINGS = {
     }
   },
   en: {
-    noSession: '⚠️ No session token. Click here to start a fresh test chat.',
+    noSession: '⚠️ Session expired. Reload the page to start a new chat.',
     sessionRequired: 'No active chat. Reload the page to start a new chat.',
     pageTitle: 'Wisdom – Your study companion',
     wisdomAlt: 'Wisdom',
@@ -109,11 +109,11 @@ window.STRINGS = {
     hsub: 'Your compass through WiSo',
     homeLink: 'Open WiSo homepage',
 
-    flagBtn: 'Mark test case',
-    flagHint: 'For mentors: mark unclear or notable answers for review.',
-    flagBtnMarked: 'Chat marked as notable',
+    flagBtn: 'Report answer',
+    flagHint: 'Wrong, unclear or missing answer? Report it so the team can check the information.',
+    flagBtnMarked: 'Thanks, answer reported',
     flagBtnFailed: 'Marking failed',
-    flagMenuTitle: 'Mark test case for mentors',
+    flagMenuTitle: 'Report answer',
     flagMenuText: 'This saves the complete chat for later review. Choose the reason for the notable case.',
     flagReasonPrompt: 'What is notable?',
     flagReasonIncorrect: 'Incorrect information',

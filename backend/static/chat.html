@@ -21,7 +21,8 @@
   <meta name="twitter:title" content="Wisdom – Dein Kompass durch den WiSo-Alltag" />
   <meta name="twitter:description" content="Der KI-gestützte digitale Navigator für Studierende der WiSo an der FAU." />
   <meta name="twitter:image" content="https://wisdom.chatbot-wiso.de/static/brand/og-image.png" />
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <!-- marked (MIT) liegt lokal: keine Abhängigkeit von einem CDN, feste Version -->
+<script src="/static/vendor/marked-12.0.2.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..700,0..1,-50..200&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;0,800;0,900;1,400&display=swap');
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -399,8 +400,8 @@
 <div class="fau-utility" aria-label="Chat-Werkzeuge">
   <div class="lswitch" id="lswitch" role="group"></div>
   <div id="chat-flag" class="chat-flag-wrap" style="display:none">
-    <button id="chat-flag-btn" class="chat-flag-btn" type="button" aria-describedby="chat-flag-hint"><span class="chat-flag-label" id="chat-flag-label">Testfall markieren</span></button>
-    <span class="sr-only chat-flag-hint" id="chat-flag-hint">Für Mentor:innen: auffällige oder unklare Antworten für die Auswertung markieren.</span>
+    <button id="chat-flag-btn" class="chat-flag-btn" type="button" aria-describedby="chat-flag-hint"><span class="chat-flag-label" id="chat-flag-label">Antwort melden</span></button>
+    <span class="sr-only chat-flag-hint" id="chat-flag-hint">Falsche, unklare oder fehlende Antwort? Melde sie, damit das Team die Infos prüfen kann.</span>
     <div class="chat-flag-menu">
       <div class="flag-help-title" id="flag-help-title"></div>
       <div class="flag-help-text" id="flag-help-text"></div>
@@ -447,11 +448,6 @@
 </div>
 
 <div id="messages" role="log" aria-live="polite" aria-relevant="additions text" aria-atomic="false">
-  <div id="drop-overlay" aria-hidden="true">
-    <div class="drop-icon">⇪</div>
-    <div class="drop-title" id="drop-title"></div>
-    <div class="drop-subtitle" id="drop-subtitle"></div>
-  </div>
 </div>
 
 
@@ -480,14 +476,12 @@
 <div class="fcredit" id="footer-credit">♡ Made with love in Nuremberg ♡ — <a href="https://www.professur-wirtschaftspaedagogik.rw.fau.de" target="_blank" rel="noopener noreferrer">Professur für Wirtschaftspädagogik</a> · <a href="mailto:wiso-team-kimmelmann@fau.de" id="footer-contact">Kontakt</a></div>
 
 <!-- Bump ?v= whenever strings.js changes, so browsers/CDN don't serve a stale cached copy -->
-<script src="/static/strings.js?v=14"></script>
+<script src="/static/strings.js?v=15"></script>
 <script>
   const params    = new URLSearchParams(location.search);
   const token     = params.get('token');
   const sessionId = params.get('session_id') || null;
-  const isDebugSession = params.get('debug') === '1' || params.get('debug') === 'true' || (sessionId || '').startsWith('debug_session_wiesel_');
   const canMintDebugSession = location.protocol !== 'file:';
-  window._userName = decodeURIComponent(params.get('user') || '');
 
   function setupDisclaimer() {
     const modal = document.getElementById('wisdom-disclaimer');
@@ -514,6 +508,28 @@
 
   setupDisclaimer();
 
+  // Antworten werden als Markdown dargestellt. Erlaubt sind nur einfache
+  // Formatierungen; alles andere (Skripte, Bilder, Event-Handler, javascript:-Links)
+  // wird entfernt, bevor es auf die Seite kommt – auch wenn das Sprachmodell
+  // durch eine präparierte Frage dazu gebracht wird, HTML auszugeben.
+  const SAFE_TAGS = new Set(['P', 'BR', 'STRONG', 'B', 'EM', 'I', 'UL', 'OL', 'LI', 'A', 'CODE', 'PRE', 'H1', 'H2', 'H3', 'H4', 'BLOCKQUOTE', 'HR', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD', 'DEL']);
+  function safeMarkdown(md) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = marked.parse(String(md || ''));
+    const clean = (node) => {
+      for (const el of [...node.children]) {
+        if (!SAFE_TAGS.has(el.tagName)) { el.replaceWith(document.createTextNode(el.textContent)); continue; }
+        for (const attr of [...el.attributes]) {
+          const href = el.tagName === 'A' && attr.name === 'href' ? attr.value.trim() : '';
+          if (!(href && /^(https?:|mailto:|\/(?!\/))/i.test(href))) el.removeAttribute(attr.name);
+        }
+        clean(el);
+      }
+    };
+    clean(tpl.content);
+    return tpl.innerHTML;
+  }
+
   if (!token && params.get('mock') !== '1') {
     const noSessionEl = document.getElementById('no-session');
     noSessionEl.style.display = 'block';
@@ -528,10 +544,7 @@
   const sendBtn    = document.getElementById('send');
   const srStatusEl = document.getElementById('sr-status');
   const voiceStateEl = document.getElementById('voice-state');
-  const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-  const MAX_IMAGE_DIMENSION = 1600;
   const MAX_QUERY_CHARS = 2000;
-  const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
   const SUPPORTED_LANGS = ['de', 'en'];
   const LANG_LABELS = { de: 'DE', en: 'EN' };
   const LANG_NAMES  = { de: 'Deutsch', en: 'English' };
@@ -617,20 +630,13 @@
     setText('quick-office', T.quickOfficeLabel);
     setText('quick-rrze', T.quickRrzeLabel);
     setText('quick-links', T.quickLinksLabel);
-    setText('drop-title', T.dropTitle);
-    setText('drop-subtitle', T.dropSubtitle);
     messagesEl.setAttribute('aria-label', T.chatLogLabel);
     setText('flag-toast-title', T.flagToastTitle);
     setText('flag-toast-text', T.flagToastText);
     setText('flag-toast-close', T.flagToastClose);
     setText('flag-toast-new', T.flagToastNew);
-    const imageThumb = document.getElementById('img-thumb');
-    if (imageThumb) imageThumb.alt = T.previewAlt;
-    setTitle('img-remove-btn', T.removeImage);
-    setText('file-input-label', T.fileInputLabel);
     setText('query-label', T.queryLabel);
     queryEl.placeholder = T.queryPlaceholder;
-    setTitle('attach-btn', T.attachImage);
     setTitle('mic-btn', T.voiceInput);
     setText('voice-state', T.voiceIdle);
     setTitle('send', T.send);
@@ -650,18 +656,6 @@
   document.getElementById('quick-office').addEventListener('click', () => quickSend(T.quickOfficePrompt));
   document.getElementById('quick-rrze').addEventListener('click', () => quickSend(T.quickRrzePrompt));
   document.getElementById('quick-links').addEventListener('click', () => quickSend(T.quickLinksPrompt));
-
-  if (sessionId) {
-    fetch(`/api/session/${sessionId}`)
-      .then(r => r.ok ? r.json() : null)
-      .then(data => {
-
-        if (data?.user_name && data.user_name !== 'Debug Student' && data.user_name !== 'Eval Student') {
-          window._userName = data.user_name;
-        }
-      })
-      .catch(() => {});
-  }
 
   const WISDOM_AVATAR = '/static/brand/favicon-180.png';
 
@@ -858,17 +852,9 @@
     row.setAttribute('aria-label', speakerLabel);
     const bubble = document.createElement('div');
     bubble.className = 'msg ' + role;
-    if (role === 'user' && window._pendingImgSrc) {
-      const img = document.createElement('img');
-      img.src = window._pendingImgSrc;
-      img.className = 'msg-img';
-      img.alt = T.attachedImageAlt;
-      bubble.appendChild(img);
-      window._pendingImgSrc = null;
-    }
     if (role === 'bot') {
       bubble.appendChild(srSpan(T.srBotPrefix));
-      bubble.insertAdjacentHTML('beforeend', marked.parse(text));
+      bubble.insertAdjacentHTML('beforeend', safeMarkdown(text));
       bubble.querySelectorAll("a").forEach(a => { a.target = "_blank"; a.rel = "noopener noreferrer"; });
       document.querySelectorAll('#messages .msg-avatar:not(.user-av)').forEach(av => { av.className = 'msg-avatar frozen'; });
       row.appendChild(makeWisdomAvatar(avatarState));
@@ -952,8 +938,6 @@
 
   function removeTyping() { const t = document.getElementById('typing-row'); if (t) t.remove(); }
 
-  let pendingImageBase64 = null;
-  let pendingImageType = null;
 
   let greetingRow = null;
   let userHasSentMessage = false;
@@ -961,7 +945,7 @@
   function loadGreeting() {
     const greeting = T.greeting;
     greetingRow = addMessage('bot', greeting, detectAvatarState(greeting));
-    sendBtn.disabled = queryEl.value.trim().length === 0 && !pendingImageBase64;
+    sendBtn.disabled = queryEl.value.trim().length === 0;
   }
 
   function refreshGreeting() {
@@ -970,7 +954,7 @@
     if (!bubble) return;
     bubble.innerHTML = '';
     bubble.appendChild(srSpan(T.srBotPrefix));
-    bubble.insertAdjacentHTML('beforeend', marked.parse(T.greeting));
+    bubble.insertAdjacentHTML('beforeend', safeMarkdown(T.greeting));
     bubble.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
     greetingRow.setAttribute('aria-label', T.srBotMessage);
     const copyBtn = greetingRow.querySelector('.msg-copy-btn');
@@ -987,7 +971,7 @@
   queryEl.addEventListener('input', () => {
     queryEl.style.height = 'auto';
     queryEl.style.height = queryEl.scrollHeight + 'px';
-    sendBtn.disabled = queryEl.value.trim().length === 0 && !pendingImageBase64;
+    sendBtn.disabled = queryEl.value.trim().length === 0;
     const hint = document.getElementById('char-limit-hint');
     if (hint) {
       const atLimit = queryEl.value.length >= MAX_QUERY_CHARS;
@@ -1001,7 +985,7 @@
 
   async function send() {
     const text = queryEl.value.trim();
-    if (!text && !pendingImageBase64) return;
+    if (!text) return;
     if (sendBtn.disabled) return;
     if (text.length > MAX_QUERY_CHARS) {
       addMessage('error', '⚠️ ' + T.tooLong);
@@ -1013,13 +997,12 @@
         return;
       }
       addMessage('error', '⚠️ ' + T.sessionRequired);
-      sendBtn.disabled = queryEl.value.trim().length === 0 && !pendingImageBase64;
+      sendBtn.disabled = queryEl.value.trim().length === 0;
       return;
     }
 
     const sid = sessionId;
     let readTimer = null;
-    if (pendingImageBase64) window._pendingImgSrc = 'data:' + pendingImageType + ';base64,' + pendingImageBase64;
     userHasSentMessage = true;
     addMessage('user', text);
     queryEl.value = ''; queryEl.style.height = 'auto'; sendBtn.disabled = true;
@@ -1028,9 +1011,7 @@
     addTyping();
     readTimer = setTimeout(() => { const txt = document.getElementById('typing-txt'); if (txt) txt.textContent = T.readImage; }, 1400);
     try {
-      const body = {query: text || T.defaultImageQuestion, session_id: sid};
-      if (pendingImageBase64) { body.image_base64 = pendingImageBase64; body.image_type = pendingImageType; }
-      if (token) body.token = token;
+      const body = {query: text, session_id: sid};
       const res = await fetch('/api/chat', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
       if (!res.ok) {
         const errorBody = await res.json().catch(() => null);
@@ -1049,68 +1030,8 @@
     } finally {
       if (readTimer) clearTimeout(readTimer);
       removeTyping();
-      removeImage();
-      sendBtn.disabled = queryEl.value.trim().length === 0 && !pendingImageBase64;
+      sendBtn.disabled = queryEl.value.trim().length === 0;
     }
-  }
-
-  function blobToDataUrl(blob) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  async function prepareImage(file) {
-    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-      throw new Error(T.imageTypeError);
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      throw new Error(T.imageSizeError);
-    }
-    let bitmap;
-    try {
-      bitmap = await createImageBitmap(file);
-    } catch {
-      throw new Error(T.imageReadError);
-    }
-    const scale = Math.min(1, MAX_IMAGE_DIMENSION / bitmap.width, MAX_IMAGE_DIMENSION / bitmap.height);
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height);
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-    if (!blob) throw new Error(T.imageProcessError);
-    if (blob.size > MAX_IMAGE_BYTES) {
-      throw new Error(T.imageCompressedTooLarge);
-    }
-    return await blobToDataUrl(blob);
-  }
-
-  async function handleImageFile(file) {
-    try {
-      const dataUrl = await prepareImage(file);
-      pendingImageBase64 = dataUrl.split(',')[1];
-      pendingImageType = 'image/jpeg';
-      document.getElementById('img-thumb').src = dataUrl;
-      document.getElementById('img-thumb').alt = `${T.previewAlt}: ${file.name}`;
-      document.getElementById('img-name').textContent = file.name;
-      document.getElementById('img-preview').style.display = 'flex';
-      sendBtn.disabled = false;
-      announce(`${T.srImageAttached}: ${file.name}`);
-    } catch (err) {
-      removeImage();
-      addMessage('error', '⚠️ ' + (err.message || T.imageProcessError));
-    }
-  }
-
-  function removeImage() {
-    pendingImageBase64 = null;
-    pendingImageType = null;
   }
 
   let recognition = null, isRecording = false, isVoiceStarting = false, silenceTimer = null, timeoutUiTimer = null, voiceStartGuardTimer = null, voicePulseTimer = null, voiceTimedOut = false;

@@ -1,6 +1,6 @@
 """Tägliche Auto-Dateien (Mensa, Wetter, ÖPNV, FAU Aktuell) auf der VM erzeugen.
 
-Läuft früher auf Tills PC; jetzt per Cron im Container:
+Läuft per Cron im Container:
     docker exec -w /app/backend wiesel-backend python -m jobs.crawl_daily
 
 Schreibt direkt in die Wissensbasis. Fällt ein Crawler aus, bleibt die alte
@@ -36,16 +36,13 @@ def main() -> int:
         print("Wissensbasis nicht gefunden", file=sys.stderr)
         return 1
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    import Oepnv_crawler
-    import fau_news_crawler
-    import mensa_crawler
-    import wetter_crawler
+    from crawlers import fau_news, mensa, oepnv, wetter
 
     print(f"[{datetime.now():%Y-%m-%d %H:%M}] Crawler → {base}")
 
-    def mensa():
+    def run_mensa():
         out = base / "mensa-woche.md"
-        out.write_text(mensa_crawler.generate_markdown(mensa_crawler.crawl_all()), encoding="utf-8")
+        out.write_text(mensa.generate_markdown(mensa.crawl_all()), encoding="utf-8")
 
     def simple(module, filename):
         def go():
@@ -54,10 +51,10 @@ def main() -> int:
         return go
 
     results = [
-        _run("Mensa", mensa),
-        _run("Wetter", simple(wetter_crawler, "wetter-heute.md")),
-        _run("ÖPNV", simple(Oepnv_crawler, "oepnv-heute.md")),
-        _run("FAU Aktuell", simple(fau_news_crawler, "fau-aktuell.md")),
+        _run("Mensa", run_mensa),
+        _run("Wetter", simple(wetter, "wetter-heute.md")),
+        _run("ÖPNV", simple(oepnv, "oepnv-heute.md")),
+        _run("FAU Aktuell", simple(fau_news, "fau-aktuell.md")),
     ]
     return 0 if all(results) else 2
 

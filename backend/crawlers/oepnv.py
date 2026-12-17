@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-OUTPUT = Path(__file__).parent.parent / "knowledge_base" / "oepnv-heute.md"
+OUTPUT = Path(__file__).parent.parent.parent / "knowledge_base" / "oepnv-heute.md"
 
 # VAG offizielle API - kein Key nötig
 VAG_BASE = "https://start.vag.de/dm/api/v1"

@@ -1,7 +1,6 @@
 """Deterministic evidence gate for binding university information."""
 
 import re
-from urllib.parse import urlparse
 
 
 _URL_RE = re.compile(r"https?://[^\s)>\]}]+", re.IGNORECASE)

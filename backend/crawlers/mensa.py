@@ -4,9 +4,9 @@ Crawlt alle 6 Erlangen/Nürnberg Mensen und schreibt mensa-woche.md
 in die Wissensbasis.
 
 Usage:
-  python3 mensa_crawler.py                          # schreibt knowledge_base/mensa-woche.md
-  python3 mensa_crawler.py --output /pfad/zur/datei
-  python3 mensa_crawler.py --json                   # nur JSON auf stdout
+  python3 crawlers/mensa.py                          # schreibt knowledge_base/mensa-woche.md
+  python3 crawlers/mensa.py --output /pfad/zur/datei
+  python3 crawlers/mensa.py --json                   # nur JSON auf stdout
 """
 
 import re
@@ -200,11 +200,6 @@ def emoji_for(allergens: list[str]) -> str:
     return ""
 
 
-def format_date_de(iso: str) -> str:
-    d = date.fromisoformat(iso)
-    return f"{WEEKDAY_DE[d.strftime('%A')]}, {d.strftime('%d.%m.%Y')}"
-
-
 def generate_markdown(data: dict) -> str:
     today = date.today()
     now_str = datetime.now().strftime("%d.%m.%Y %H:%M")
@@ -218,7 +213,7 @@ def generate_markdown(data: dict) -> str:
     })
 
     lines = [
-        f"# Mensa-Speisepläne FAU – Heute & diese Woche",
+        "# Mensa-Speisepläne FAU – Heute & diese Woche",
         f"*Zuletzt aktualisiert: {now_str}*",
         "",
         "Bezahlung überall bargeldlos mit FAUcard.",
@@ -290,7 +285,7 @@ def generate_markdown(data: dict) -> str:
 
 # ─── CLI ─────────────────────────────────────────────────────────────────────
 
-DEFAULT_OUTPUT = Path(__file__).parent.parent / "knowledge_base" / "mensa-woche.md"
+DEFAULT_OUTPUT = Path(__file__).parent.parent.parent / "knowledge_base" / "mensa-woche.md"
 
 def main():
     parser = argparse.ArgumentParser()

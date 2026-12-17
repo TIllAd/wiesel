@@ -40,7 +40,7 @@ Der Container startet nach einem Neustart der VM von selbst (`restart: unless-st
 
 Danach im echten Chat eine Frage stellen. „Container läuft“ heißt noch nicht, dass WiSdom antwortet.
 
-Healthcheck: `curl localhost:8001/health` liefert `{"status":"healthy","db":"connected","llm":"connected"}`. `llm` steht auf `disconnected`, wenn der letzte Aufruf an Anthropic fehlgeschlagen ist (Guthaben, Schlüssel, Modell).
+Healthcheck: `curl localhost:8001/health` liefert `{"status":"healthy","db":"connected","llm":"connected"}`. `llm` steht auf `error`, wenn der letzte Aufruf an Anthropic fehlgeschlagen ist (Guthaben, Schlüssel, Modell). `"paused":true` heißt: der Not-Aus ist aktiv (`scripts/weiter.sh`).
 
 ## Daten und Backups
 
@@ -48,10 +48,11 @@ Die Datenbank ist SQLite im WAL-Modus. Sie liegt auf dem Host unter `~/wiesel/ba
 
 **Wichtig:** Die DB muss über ihren **Ordner** gemountet sein, nie als Einzeldatei. SQLite schreibt neue Daten zuerst in `wiesel.db-wal` daneben. Bei einem Einzeldatei-Mount (`./backend/wiesel.db:/app/wiesel.db`, so war es bis 24.11.2026) lag diese Datei nur im Container, und bei jedem Neustart gingen alle Chats seit dem letzten Checkpoint verloren. Das war die Ursache der „fehlenden Chats“.
 
-Backup (läuft nachts per Cron, siehe unten, behält 14 Tage):
+Backup der Datenbank (nachts per Cron, behält 14 Tage) und der Wissensbasis (als Archiv, behält 14 Tage):
 
-```bash
-docker exec -w /app/backend wiesel-backend python db_backup.py --db /app/backend/wiesel.db --out /app/reports/db-backups
+```cron
+30 4 * * * docker exec -w /app/backend wiesel-backend python db_backup.py --db /app/backend/wiesel.db --out /app/reports/db-backups >> "$HOME/wiesel-reports/backup.log" 2>&1
+40 4 * * * tar czf "$HOME/wiesel-reports/kb-$(date +\%F).tgz" -C "$HOME" wisdom-kb && find "$HOME/wiesel-reports" -name 'kb-*.tgz' -mtime +14 -delete
 ```
 
 Vor einem Eingriff am Host von Hand erst den WAL einspielen:
@@ -78,7 +79,7 @@ Warum: Würde der Editor in den Git-Checkout schreiben, kollidiert jeder `git pu
 **Cronjobs** (`crontab -e` auf der VM):
 
 ```cron
-# Mensa, Wetter, ÖPNV, FAU Aktuell – vorher liefen sie auf Tills PC
+# Mensa, Wetter, ÖPNV, FAU Aktuell
 30 5 * * * docker exec -w /app/backend wiesel-backend python -m jobs.crawl_daily >> "$HOME/wiesel-reports/crawl.log" 2>&1
 # Quellen-Wächter: meldet im Editor, wenn sich eine offizielle Quellseite geändert hat (ändert keine Dateien)
 45 4 * * * docker exec -w /app/backend wiesel-backend python -m jobs.source_watch >> "$HOME/wiesel-reports/quellen.log" 2>&1
@@ -97,7 +98,7 @@ Wer im Verlauf steht: Bei Anmeldung über Cloudflare Access die E-Mail-Adresse, 
 
 ## Täglicher Chat-Review
 
-Die Artefakte bleiben außerhalb des Repos in `~/wiesel-reports`. Das Verzeichnis muss einmal dem Benutzer gehören, der den Cronjob installiert; sonst erzeugt Docker wieder Root-Dateien, weil offenbar selbst Dateirechte ein Abenteuer sein müssen.
+Die Artefakte bleiben außerhalb des Repos in `~/wiesel-reports`. Das Verzeichnis muss einmal dem Benutzer gehören, der den Cronjob installiert; sonst legt Docker die Dateien als root an.
 
 ```bash
 install -d -m 0755 -o "$(id -u)" -g "$(id -g)" ~/wiesel-reports
@@ -115,7 +116,7 @@ Ein Test ohne Anthropic-Aufrufe:
 docker exec -u "$(id -u):$(id -g)" -w /app/backend wiesel-backend python -m jobs.chat_review --dry-run
 ```
 
-Der Job bewertet jede abgeschlossene Session einzeln und schreibt danach eine **Tageszusammenfassung** nach `~/wiesel-reports/reviews/YYYY-MM-DD.md`. Das Team sieht sie im internen Bereich auf „Auffälligkeiten“. Sie ersetzt den früheren Hermes-Bericht. Abschalten mit `CHAT_REVIEW_SUMMARY=0`. Montags fasst `python -m jobs.chat_review --weekly` die letzten sieben Läufe zur Wochenübersicht zusammen (`~/wiesel-reports/weekly/YYYY-Www.md`, rund 1 Cent):
+Der Job bewertet jede abgeschlossene Session einzeln und schreibt danach eine **Tageszusammenfassung** nach `~/wiesel-reports/reviews/YYYY-MM-DD.md`. Das Team sieht sie im internen Bereich auf „Auffälligkeiten“. Abschalten mit `CHAT_REVIEW_SUMMARY=0`. Montags fasst `python -m jobs.chat_review --weekly` die letzten sieben Läufe zur Wochenübersicht zusammen (`~/wiesel-reports/weekly/YYYY-Www.md`, rund 1 Cent):
 
 ```cron
 0 4 * * 1 docker exec -u "$(id -u):$(id -g)" -w /app/backend wiesel-backend python -m jobs.chat_review --weekly >> "$HOME/wiesel-reports/cron.log" 2>&1
@@ -140,6 +141,18 @@ docker exec -w /app/backend wiesel-backend python -m jobs.notify_mail
 
 Ohne diese Werte wird keine Mail verschickt; die Übersicht steht dann nur auf „Auffälligkeiten“. Erreichbarkeit des Mailservers von der VM prüfen: `timeout 5 bash -c '</dev/tcp/smtp-auth.fau.de/587' && echo offen`. Läuft das Passwort des Funktionspostfachs ab, schlägt der Versand fehl; das steht dann in `~/wiesel-reports/cron.log`.
 
+## Skripte für den Notfall
+
+Alle liegen in `~/wiesel/scripts/` und sind für Leute ohne Linux-Erfahrung gedacht:
+
+| Skript | Wofür |
+| --- | --- |
+| `diagnose.sh` | Prüft Container, Datenbank, Claude-Verbindung, Tunnel, Platte, nächtliche Jobs, Backups und Fehler der letzten 24 h. Ändert nichts und nennt zu jedem Problem die Lösung. |
+| `neustart.sh` | Startet WiSdom neu, ohne neuen Code zu holen. Erster Schritt bei „Bad gateway“. |
+| `pause.sh ["Text"]` | Not-Aus: Der Chat antwortet nur noch mit einem festen Hinweis, Claude wird nicht gefragt. Für den Fall, dass WiSdom zu einem Thema Falsches sagt, bis die Wissensbasis korrigiert ist. |
+| `weiter.sh` | Hebt den Not-Aus auf. |
+| `deploy.sh` | Neue Programmversion von GitHub einspielen. |
+
 ## Logs und Fehleranalyse
 
 Backend-Logs:
@@ -153,7 +166,7 @@ Typische Fälle:
 - `Claude API error`: Provider/API/Credit/Netzwerkproblem. Sichtbar für Studierende nur als neutrale Fallback-Antwort.
 - `Blocked likely system-prompt leak`: Modell wollte interne Promptteile ausgeben; Antwort wurde abgefangen.
 
-Keine rohen API-Fehler ins UI kopieren. Das Backend ist nicht die Theaterbühne für Provider-Gedärme.
+Keine rohen API-Fehler ins UI kopieren.
 
 ## Troubleshooting
 
@@ -186,7 +199,7 @@ Mögliche Ursachen:
 UI lädt, aber Chat antwortet nicht:
 
 - Browser-Konsole prüfen
-- `/api/session/{session_id}` testen
+- `curl -s localhost:8001/health` und `docker logs --tail 50 wiesel-backend` ansehen
 - `/api/chat` im Backend-Log prüfen
 - Session-ID gültig?
 
@@ -203,4 +216,4 @@ UI lädt, aber Chat antwortet nicht:
 - Keine Rohchats in Berichten zitieren.
 - Faktenänderungen im Editor pflegen (interner Bereich → Wissensbasis).
 - Ton- und Regeländerungen im Editor unter „Verhalten von WiSdom“ pflegen. Die Dateien liegen im Wissensbasis-Ordner unter `_wisdom/`. Das `system-prompt.md` im Repo ist nur noch der Startstand, mit dem beim ersten Start die Datei angelegt wird.
-- Deployments nach Änderungen immer mit echtem Chat-Request testen, nicht nur mit „Container läuft“. Container laufen auch, während innen Unsinn passiert. Das ist ihr Talent.
+- Deployments nach Änderungen immer mit echtem Chat-Request testen, nicht nur mit „Container läuft“. Ein laufender Container heißt noch nicht, dass WiSdom richtig antwortet.

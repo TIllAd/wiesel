@@ -14,7 +14,7 @@ import re
 from datetime import datetime, date
 from pathlib import Path
 
-OUTPUT = Path(__file__).parent.parent / "knowledge_base" / "fau-aktuell.md"
+OUTPUT = Path(__file__).parent.parent.parent / "knowledge_base" / "fau-aktuell.md"
 
 FAU_NEWS_RSS  = "https://www.fau.de/feed/"
 WISO_NEWS_RSS = "https://www.wiso.rw.fau.de/feed/"
@@ -198,7 +198,7 @@ def build_markdown() -> str:
 
     lines += [
         "---",
-        f"*Quellen: FAU Newsroom RSS · fau.de Vorlesungszeiten · feiertage-api.de*",
+        "*Quellen: FAU Newsroom RSS · fau.de Vorlesungszeiten · feiertage-api.de*",
     ]
 
     return "\n".join(lines)

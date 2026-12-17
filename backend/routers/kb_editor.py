@@ -138,7 +138,6 @@ class FileSave(BaseModel):
     pruefen_bis: str = ""
     base_mtime: Optional[str] = None
     kommentar: str = ""
-    trotz_hinweisen: bool = True
 
 
 class FileNew(BaseModel):
@@ -207,7 +206,7 @@ async def get_file(path: str):
         **info,
         "body": body,
         "base_mtime": _mtime(target),
-        "issues": [] if info["auto"] else kb_store.check(meta, body, relative=relative),
+        "issues": [] if info["auto"] else kb_store.check(meta, body, relative=relative, base=base),
         "quelle_status": q,
         "termine": None if info["auto"] or info["behavior"] else kb_store.date_summary(body, meta),
     }
@@ -217,7 +216,7 @@ async def get_file(path: str):
 async def check_content(req: CheckRequest):
     meta = _meta(req.verantwortlich, req.pruefen_bis)
     termine = None if kb_store.is_behavior(req.path) or kb_store.is_auto(req.path) else kb_store.date_summary(req.body, meta)
-    return {"issues": kb_store.check(meta, req.body, relative=req.path), "termine": termine}
+    return {"issues": kb_store.check(meta, req.body, relative=req.path, base=kb_store.kb_dir()), "termine": termine}
 
 
 @router.put("/file")
@@ -403,8 +402,12 @@ def _check_link(url: str) -> dict:
     import requests
 
     headers = {"User-Agent": source_watch.USER_AGENT}
+    if not kb_store.is_public_url(url):
+        return {"url": url, "ok": None, "status": None, "hinweis": "keine öffentliche Adresse – nicht geprüft"}
     try:
         r = requests.head(url, headers=headers, timeout=8, allow_redirects=True)
+        if not kb_store.is_public_url(r.url):
+            return {"url": url, "ok": None, "status": None, "hinweis": "leitet auf eine nicht öffentliche Adresse um"}
         if r.status_code in (403, 405, 501) or r.status_code >= 500:
             r = requests.get(url, headers=headers, timeout=10, allow_redirects=True, stream=True)
             r.close()

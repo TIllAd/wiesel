@@ -80,7 +80,7 @@ def report_dir() -> Path:
 
 
 def summary_enabled() -> bool:
-    """Tageszusammenfassung (ersetzt Hermes). Abschalten mit CHAT_REVIEW_SUMMARY=0."""
+    """Tageszusammenfassung. Abschalten mit CHAT_REVIEW_SUMMARY=0."""
     return os.getenv("CHAT_REVIEW_SUMMARY", "1").strip() != "0"
 
 
@@ -189,16 +189,6 @@ def save_state(directory: Path, state: dict[str, Any]) -> None:
     }
     temporary.write_text(json.dumps(normalized, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temporary.replace(target)
-
-
-def load_reviewed_ids(directory: Path) -> set[str]:
-    return set(load_state(directory)["reviewed_session_ids"])
-
-
-def save_reviewed_ids(directory: Path, reviewed_ids: set[str]) -> None:
-    state = load_state(directory)
-    state["reviewed_session_ids"] = sorted(reviewed_ids)
-    save_state(directory, state)
 
 
 def select_sessions(
@@ -506,13 +496,33 @@ def load_today_evaluations(path: Path) -> list[dict[str, Any]]:
     return evaluations
 
 
-def deliver(report_path: Path) -> None:
-    """Delivery seam for a later mail implementation; intentionally no side effect yet."""
-    LOGGER.info("Chat-Review bereit: %s (Versand noch nicht konfiguriert)", report_path)
+# Aufbewahrung der Auswertungen: Einzelbewertungen und Tageszusammenfassungen
+# enthalten Auszüge aus Chats und folgen deshalb der 30-Tage-Frist der Chats;
+# Wochenübersichten fassen nur zusammen und bleiben ein Semester.
+RETENTION_DAYS = {"evaluations": 30, "reviews": 30, "weekly": 180}
+
+
+def prune_old_files(directory: Path, now: datetime) -> int:
+    removed = 0
+    for sub, days in RETENTION_DAYS.items():
+        folder = Path(directory) / sub
+        if not folder.is_dir():
+            continue
+        cutoff = now.timestamp() - days * 86400
+        for path in folder.iterdir():
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+    return removed
 
 
 def run_review(db_path: Path, directory: Path, since: datetime | None = None, dry_run: bool = False, now: datetime | None = None) -> dict[str, Any]:
     now = now or utc_now()
+    if not dry_run:
+        try:
+            prune_old_files(directory, now)
+        except OSError:
+            LOGGER.warning("Alte Auswertungen konnten nicht gelöscht werden", exc_info=True)
     directory = Path(directory)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
@@ -591,7 +601,6 @@ def run_review(db_path: Path, directory: Path, since: datetime | None = None, dr
         output.write_text(markdown.strip() + footer, encoding="utf-8")
         state["reported_dates"] = sorted(set(state["reported_dates"] + [date_key]))
         save_state(directory, state)
-        deliver(output)
         result["report_path"] = str(output)
         return result
     finally:

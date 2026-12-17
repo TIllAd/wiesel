@@ -4,16 +4,11 @@ FastAPI app with public chat, chat API, internal area and SQLite session managem
 """
 
 import os
-import json
 import logging
 import re
 import time
 import uuid
-import base64
-import binascii
 from collections import defaultdict, deque
-from io import BytesIO
-from urllib.parse import unquote
 from dotenv import load_dotenv
 load_dotenv()
 from datetime import datetime, timedelta, timezone
@@ -25,10 +20,8 @@ from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.responses import RedirectResponse, JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-import uvicorn
 
 from pydantic import BaseModel
-from PIL import Image, UnidentifiedImageError
 from sqlalchemy import create_engine, Column, String, DateTime, Text, Integer, Float, text, or_
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
@@ -38,7 +31,7 @@ import jwt
 import hmac as hmac_lib
 from backend.evidence_guard import apply_evidence_guard
 from backend import kb_store
-from backend.review_api import load_evaluations, load_session_messages, load_summaries
+from backend.review_api import load_session_messages, load_summaries
 from backend.config import (
     ANTHROPIC_MODEL,
     PROMPT_TIER_THRESHOLD,
@@ -96,7 +89,10 @@ app = FastAPI(
     title="Wisdom Backend",
     description="Backend for the WiSdom chatbot (FAU WiSo)",
     version="0.1.0",
-    docs_url="/api/docs",
+    # Automatische API-Dokumentation (Swagger) nur lokal – in Produktion verrät
+    # sie sonst jedem die Liste aller Schnittstellen.
+    docs_url=None if os.getenv("ENVIRONMENT", "development").strip().lower() == "production" else "/api/docs",
+    openapi_url=None if os.getenv("ENVIRONMENT", "development").strip().lower() == "production" else "/openapi.json",
     redoc_url=None,
 )
 
@@ -126,23 +122,32 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 JWT_SECRET = os.getenv("JWT_SECRET", "wiesel_jwt_secret_dev")
 JWT_ALGORITHM = "HS256"
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./wiesel.db")
-# Image input is unnecessary for the mentor test phase and would transmit image
-# data to the LLM provider. It remains disabled unless formally approved.
-IMAGE_UPLOAD_ENABLED = os.getenv("IMAGE_UPLOAD_ENABLED", "false").lower() == "true"
-DEFAULT_GREETING = "Hi, ich bin Wisdom. Ich helfe dir, dich an der WiSo zurechtzufinden."
+PAUSE_DEFAULT_TEXT = (
+    "WiSdom ist gerade pausiert und beantwortet vorübergehend keine Fragen. "
+    "Bei Fragen zum Studium hilft das Studien-Service-Center der WiSo weiter."
+)
+
+
+def pause_message() -> str:
+    """Not-Aus: Liegt im Wissensbasis-Ordner eine Datei `.pause`, antwortet der
+    Chat nur noch mit deren Text (oder einem Standardtext) und fragt Claude nicht.
+    Ein- und ausschalten mit scripts/pause.sh und scripts/weiter.sh."""
+    try:
+        base = kb_store.kb_dir()
+        flag = base / ".pause" if base else None
+        if not flag or not flag.is_file():
+            return ""
+        return flag.read_text(encoding="utf-8").strip() or PAUSE_DEFAULT_TEXT
+    except OSError:
+        return ""
 SYSTEM_PROMPT_LEAK_FALLBACK = "Komm zum Punkt – was willst du über die WiSo wissen?"
 TECHNICAL_ERROR_FALLBACK = "Gerade klemmt die Technik im Hintergrund. Versuch es bitte gleich nochmal."
 LLM_REFUSAL_FALLBACK = "Dabei kann ich dir gerade nicht zuverlässig helfen. Frag bitte beim Studienbüro oder bei der zuständigen Beratungsstelle nach."
 AMBIGUOUS_FIRST_MESSAGE_FALLBACK = "{message}? Damit kann ich allein nichts anfangen. Gib mir bitte kurz mehr Kontext – zum Beispiel: Prüfungen, StudOn, Stundenplan, BAföG oder Studienstart."
 
 LLM_HEALTH = {"ok": bool(ANTHROPIC_API_KEY), "last_success": None, "last_error": None}
-MAX_IMAGE_BYTES = int(os.getenv("MAX_IMAGE_BYTES", str(3 * 1024 * 1024)))
-MAX_IMAGE_DIMENSION = int(os.getenv("MAX_IMAGE_DIMENSION", "1600"))
-MAX_IMAGE_PIXELS = int(os.getenv("MAX_IMAGE_PIXELS", str(MAX_IMAGE_DIMENSION * MAX_IMAGE_DIMENSION)))
 MAX_CHAT_REQUEST_BYTES = int(os.getenv("MAX_CHAT_REQUEST_BYTES", str(5 * 1024 * 1024)))
 MAX_QUERY_CHARS_HARD = int(os.getenv("MAX_QUERY_CHARS_HARD", "3000"))
-ALLOWED_IMAGE_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
-Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 USD_PER_EUR = float(os.getenv("USD_PER_EUR", "1.08"))
 
@@ -159,13 +164,12 @@ LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "700"))
 
 SAFETY_110_GUARD = os.getenv("SAFETY_110_GUARD", "1").strip() != "0"
 FORMAT_GUARD = os.getenv("FORMAT_GUARD", "1").strip() != "0"
-JWT_TTL_HOURS = int(os.getenv("JWT_TTL_HOURS", "2"))
 DAILY_BUDGET_EUR = float(os.getenv("DAILY_BUDGET_EUR", "15"))
 RATE_LIMIT_CHAT_PER_MIN_SESSION = int(os.getenv("RATE_LIMIT_CHAT_PER_MIN_SESSION", "10"))
 RATE_LIMIT_CHAT_PER_MIN_IP = int(os.getenv("RATE_LIMIT_CHAT_PER_MIN_IP", "30"))
 RATE_LIMIT_PUBLIC_SESSIONS_PER_DAY_IP = int(os.getenv("RATE_LIMIT_PUBLIC_SESSIONS_PER_DAY_IP", "20"))
 # Retention is enforced locally on start-up and while the public chat is used.
-# Flagged chats get a longer window for the mentor review; all other chat data
+# Reported chats get a longer window for the team review; all other chat data
 # is purged after 30 days.
 CHAT_RETENTION_DAYS = int(os.getenv("CHAT_RETENTION_DAYS", "30"))
 FLAGGED_CHAT_RETENTION_DAYS = int(os.getenv("FLAGGED_CHAT_RETENTION_DAYS", "90"))
@@ -204,9 +208,15 @@ def validate_config() -> None:
         if JWT_SECRET in _DEV_JWT_SECRETS:
             problems.append("JWT_SECRET fehlt oder steht auf Dev-Default")
         if not ADMIN_API_KEY:
-            problems.append("ADMIN_API_KEY fehlt (Log-/Analytics-Endpoints brauchen ihn)")
+            problems.append("ADMIN_API_KEY fehlt (Admin-Schnittstellen brauchen ihn)")
     if problems:
         raise RuntimeError("Unsichere Konfiguration in production: " + "; ".join(problems))
+    if ENVIRONMENT == "production":
+        # Kurze Geheimnisse lassen sich erraten: Mit JWT_SECRET werden die
+        # Team-Cookies signiert. Nur Warnung, damit ein Neustart nie daran scheitert.
+        for name, value in (("JWT_SECRET", JWT_SECRET), ("ADMIN_API_KEY", ADMIN_API_KEY)):
+            if len(value) < 32:
+                logger.warning("%s ist kürzer als 32 Zeichen – bitte durch einen langen Zufallswert ersetzen (openssl rand -hex 32).", name)
 
 
 validate_config()
@@ -282,12 +292,24 @@ class LLMUsage(Base):
 
 Base.metadata.create_all(bind=engine)
 # create_all does not add columns to an existing SQLite table. Keep the usage
-# source explicit so quality-review spend cannot disappear into chat spend.
+# source explicit so review spend cannot disappear into chat spend.
 if DATABASE_URL.startswith("sqlite"):
     with engine.begin() as connection:
         usage_columns = {row[1] for row in connection.execute(text("PRAGMA table_info(llm_usage)"))}
         if "usage_type" not in usage_columns:
             connection.execute(text("ALTER TABLE llm_usage ADD COLUMN usage_type VARCHAR DEFAULT 'chat'"))
+
+
+_last_cleanup = [0.0]
+
+
+def cleanup_expired_data_throttled() -> None:
+    """Löschfristen höchstens alle 10 Minuten durchsetzen, nicht bei jeder Anfrage."""
+    now = time.monotonic()
+    if _last_cleanup[0] and now - _last_cleanup[0] < 600:
+        return
+    _last_cleanup[0] = now
+    cleanup_expired_data()
 
 
 def cleanup_expired_data() -> None:
@@ -298,7 +320,7 @@ def cleanup_expired_data() -> None:
     usage_cutoff = now - timedelta(days=USAGE_RETENTION_DAYS)
     db = SessionLocal()
     try:
-        # Once the extended mentor-review period elapsed, the flag no longer
+        # Once the extended review period elapsed, the flag no longer
         # protects its session from the normal chat cleanup.
         db.query(ChatFlag).filter(ChatFlag.created_at < flagged_cutoff).delete(synchronize_session=False)
         flagged_session_ids = {
@@ -332,8 +354,6 @@ def cleanup_expired_data() -> None:
 class ChatRequest(BaseModel):
     query: str
     session_id: str
-    image_base64: Optional[str] = None
-    image_type: Optional[str] = "image/jpeg"
 
 
 class ChatResponse(BaseModel):
@@ -353,20 +373,9 @@ class UeqSFeedbackRequest(BaseModel):
     value: int
 
 
-class WikiResponse(BaseModel):
-    content: dict
-
 # ============================================================================
 # HELPER FUNCTIONS
 # ============================================================================
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
 
 def review_database_path() -> Path:
     """Resolve the SQLite file shared with the file-backed nightly review job."""
@@ -374,10 +383,6 @@ def review_database_path() -> Path:
     if not DATABASE_URL.startswith(prefix):
         raise HTTPException(status_code=503, detail="Review storage unavailable")
     return Path(DATABASE_URL[len(prefix):])
-
-
-def review_evaluations_dir() -> Path:
-    return Path(os.getenv("CHAT_REVIEW_DIR", "/app/reports")) / "evaluations"
 
 
 _review_session_reads: dict[str, int] = {}
@@ -450,10 +455,6 @@ def _mint_admin_cookie(email: str = "") -> str:
 def _admin_cookie_valid(value: str) -> bool:
     if not value:
         return False
-    # Übergangsweise: alte Cookies aus dem manuellen ?key=-Bootstrap enthielten
-    # den rohen Key — bleiben bis zu ihrem Ablauf gültig.
-    if ADMIN_API_KEY and hmac_lib.compare_digest(value.encode(), ADMIN_API_KEY.encode()):
-        return True
     try:
         claims = jwt.decode(value, JWT_SECRET, algorithms=[JWT_ALGORITHM])
         return claims.get("scope") == "admin"
@@ -478,7 +479,7 @@ def _admin_auth_method(request: Request) -> Optional[str]:
 def _set_admin_cookie(response, email: str = "") -> None:
     response.set_cookie(
         ADMIN_COOKIE_NAME, _mint_admin_cookie(email),
-        httponly=True, samesite="lax",
+        httponly=True, samesite="strict",
         secure=(ENVIRONMENT == "production"),
         max_age=8 * 3600,
     )
@@ -513,7 +514,7 @@ def require_admin(request: Request) -> None:
     Drei Auth-Wege:
     1. Cloudflare Access: gültiges `Cf-Access-Jwt-Assertion`-JWT (nur auf
        /internal/* vorhanden — die Access-Application ist darauf begrenzt).
-    2. ADMIN_API_KEY via X-Admin-Key-Header (Scripts, Tests, Fable).
+    2. ADMIN_API_KEY via X-Admin-Key-Header (Scripts, Tests).
     3. HttpOnly-Admin-Cookie — signiertes Session-Token, gesetzt entweder
        manuell über /internal/?key=<key> oder automatisch beim ersten
        CF-verifizierten /internal/*-Aufruf (deckt die /api/*-Fetches der
@@ -528,8 +529,21 @@ def require_admin(request: Request) -> None:
 _rate_buckets: dict[str, deque] = defaultdict(deque)
 
 
+_rate_last_sweep = [0.0]
+
+
+def _sweep_rate_buckets(now: float) -> None:
+    """Alte, leere Zähler einmal pro Minute entfernen, damit der Speicher nicht wächst."""
+    if now - _rate_last_sweep[0] < 60:
+        return
+    _rate_last_sweep[0] = now
+    for key in [k for k, b in _rate_buckets.items() if not b or now - b[-1] > 86400]:
+        _rate_buckets.pop(key, None)
+
+
 def rate_limit_exceeded(key: str, limit: int, window_seconds: float = 60.0) -> bool:
     now = time.monotonic()
+    _sweep_rate_buckets(now)
     bucket = _rate_buckets[key]
     while bucket and now - bucket[0] > window_seconds:
         bucket.popleft()
@@ -540,9 +554,13 @@ def rate_limit_exceeded(key: str, limit: int, window_seconds: float = 60.0) -> b
 
 
 def client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    # Der Server ist nur lokal erreichbar; aller Verkehr kommt über den
+    # Cloudflare-Tunnel. Cloudflare setzt CF-Connecting-IP selbst und
+    # überschreibt einen mitgeschickten Wert – anders als X-Forwarded-For,
+    # dessen erster Eintrag vom Aufrufer frei gesetzt werden kann.
+    cf_ip = request.headers.get("cf-connecting-ip", "").strip()
+    if cf_ip:
+        return cf_ip
     return request.client.host if request.client else "unknown"
 
 
@@ -584,95 +602,6 @@ kb_editor_router.init(
     invalidate=lambda: _kb_cache.update({"signature": None}),
 )
 app.include_router(kb_editor_router.router, dependencies=[Depends(require_admin)])
-
-
-def create_jwt_token(session_id: str) -> str:
-    payload = {
-        "session_id": session_id,
-        "iat": datetime.utcnow(),
-        "exp": datetime.utcnow() + timedelta(hours=JWT_TTL_HOURS)
-    }
-    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
-
-
-def verify_jwt_token(token: str) -> Optional[dict]:
-    try:
-        return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except:
-        return None
-
-
-def _strip_data_url(image_base64: str) -> tuple[str, Optional[str]]:
-    """Return raw base64 payload and optional MIME type from a data URL."""
-    if not image_base64:
-        return "", None
-    if image_base64.startswith("data:") and ";base64," in image_base64:
-        header, payload = image_base64.split(",", 1)
-        mime = header[5:].split(";", 1)[0].lower()
-        return payload, mime
-    return image_base64, None
-
-
-def _detect_mime_from_bytes(image_bytes: bytes) -> Optional[str]:
-    if image_bytes[:3] == b'\xff\xd8\xff':
-        return "image/jpeg"
-    if image_bytes[:8] == bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]):
-        return "image/png"
-    if image_bytes[:12].startswith(b"RIFF") and image_bytes[8:12] == b"WEBP":
-        return "image/webp"
-    return None
-
-
-def _detect_mime(b64: str, fallback: str = "image/jpeg") -> str:
-    try:
-        payload, data_url_mime = _strip_data_url(b64)
-        header = base64.b64decode(payload[:32], validate=True)
-        return _detect_mime_from_bytes(header) or data_url_mime or fallback
-    except Exception:
-        pass
-    return fallback
-
-
-def validate_image_base64(image_base64: str, requested_mime: str = "image/jpeg") -> tuple[str, str]:
-    """Validate and normalize an uploaded image before it reaches the LLM API."""
-    payload, data_url_mime = _strip_data_url(image_base64)
-    if not payload:
-        raise HTTPException(status_code=400, detail="Bilddaten fehlen.")
-
-    # Base64 expands binary by ~4/3. This pre-check rejects absurd request bodies
-    # before decoding them into memory. Yes, even the obvious guard deserves to exist.
-    max_base64_chars = ((MAX_IMAGE_BYTES + 2) // 3) * 4
-    if len(payload) > max_base64_chars + 4096:
-        raise HTTPException(status_code=413, detail=f"Bild ist zu groß. Maximum: {MAX_IMAGE_BYTES // (1024 * 1024)} MB.")
-
-    try:
-        image_bytes = base64.b64decode(payload, validate=True)
-    except (binascii.Error, ValueError):
-        raise HTTPException(status_code=400, detail="Ungültige Bilddaten.")
-
-    if len(image_bytes) > MAX_IMAGE_BYTES:
-        raise HTTPException(status_code=413, detail=f"Bild ist zu groß. Maximum: {MAX_IMAGE_BYTES // (1024 * 1024)} MB.")
-
-    detected_mime = _detect_mime_from_bytes(image_bytes)
-    requested_mime = (requested_mime or data_url_mime or "").lower()
-    if detected_mime not in ALLOWED_IMAGE_MIME_TYPES:
-        raise HTTPException(status_code=400, detail="Nur JPG, PNG oder WebP sind erlaubt.")
-
-    if requested_mime and requested_mime not in ALLOWED_IMAGE_MIME_TYPES:
-        raise HTTPException(status_code=400, detail="Nur JPG, PNG oder WebP sind erlaubt.")
-
-    try:
-        with Image.open(BytesIO(image_bytes)) as img:
-            width, height = img.size
-            if width <= 0 or height <= 0 or width > MAX_IMAGE_DIMENSION or height > MAX_IMAGE_DIMENSION or width * height > MAX_IMAGE_PIXELS:
-                raise HTTPException(status_code=413, detail=f"Bildauflösung ist zu groß. Maximum: {MAX_IMAGE_DIMENSION}×{MAX_IMAGE_DIMENSION} px.")
-            img.verify()
-    except HTTPException:
-        raise
-    except (UnidentifiedImageError, OSError, ValueError):
-        raise HTTPException(status_code=400, detail="Ungültige Bilddatei.")
-
-    return payload, detected_mime
 
 
 _kb_cache: dict = {"signature": None, "content": None}
@@ -769,10 +698,8 @@ def build_system_prompt(kb_content: str = "", overrides: Optional[dict] = None) 
 
 
 _STATIC_LEAK_MARKERS = [
-    "Wiesel – System-Prompt",
-    "R2-D2 – System-Prompt",
-    "Wiesel - System-Prompt",
-    "Offen · Charakter-First",   # legacy prompt versions
+    "Wisdom – System-Prompt",
+    "Wisdom - System-Prompt",
     "## Wie ich bin",
     "## Was ich weiß",
     "## Faktenbasis",
@@ -965,7 +892,7 @@ def record_llm_usage(
 
 
 def record_llm_stop_flag(session_id: str, stop_reason: str) -> None:
-    """Keep provider refusals and empty truncations visible to mentor review."""
+    """Keep provider refusals and empty truncations visible on the review page."""
     db = SessionLocal()
     try:
         db.add(ChatFlag(session_id=session_id, message_id=None, tag=f"llm_{stop_reason}"))
@@ -991,7 +918,7 @@ def response_text_blocks(content) -> str:
 _anthropic_client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY) if ANTHROPIC_API_KEY else None
 
 
-async def call_claude(session_id: str, query: str, chat_history: list = None, kb_content: str = "", image_base64: str = None, image_type: str = "image/jpeg", prompt_overrides: Optional[dict] = None) -> str:
+async def call_claude(session_id: str, query: str, chat_history: list = None, kb_content: str = "", prompt_overrides: Optional[dict] = None) -> str:
     if _anthropic_client is None:
         logger.error("ANTHROPIC_API_KEY fehlt — kein LLM-Call möglich")
         return TECHNICAL_ERROR_FALLBACK
@@ -1008,16 +935,7 @@ async def call_claude(session_id: str, query: str, chat_history: list = None, kb
             if not content or not str(content).strip(): continue
             messages.append({"role": msg["role"], "content": content})
 
-    if image_base64:
-        detected_mime = _detect_mime(image_base64, fallback=image_type)
-        user_content = [
-            {"type": "image", "source": {"type": "base64", "media_type": detected_mime, "data": image_base64}},
-            {"type": "text", "text": query or "Was siehst du auf diesem Bild?"}
-        ]
-    else:
-        user_content = query
-
-    messages.append({"role": "user", "content": user_content})
+    messages.append({"role": "user", "content": query})
 
     # ── Prompt Caching ──────────────────────────────────────────────────────
     # System-Prompt + Wissensbasis werden gecacht (cache_control: ephemeral).
@@ -1099,16 +1017,36 @@ async def kb_probe_answer(question: str, overrides: Optional[dict] = None) -> st
 # FASTAPI APP
 # ============================================================================
 
+_ADMIN_API_PREFIXES = ("/api/kb", "/api/review", "/api/reports", "/api/usage")
+
+
 @app.middleware("http")
-async def block_internal_docs_on_open_mounts(request: Request, call_next):
-    """docs/internal ist NICHT mehr über die offenen StaticFiles-Mounts erreichbar.
-    Kanonischer (geschützter) Zugang: /internal/... — siehe internal_docs()."""
-    path = unquote(request.url.path).replace("\\", "/").lower()
-    while "//" in path:
-        path = path.replace("//", "/")
-    if path.startswith("/static/docs/internal"):
-        return JSONResponse({"detail": "Not found"}, status_code=404)
-    return await call_next(request)
+async def security_middleware(request: Request, call_next):
+    """CSRF-Schutz für die Admin-Schnittstellen und Standard-Sicherheitsheader.
+
+    Ändernde Admin-Aufrufe mit Cookie-Login müssen von der eigenen Seite kommen
+    (Sec-Fetch-Site same-origin bzw. passender Origin). Sonst könnte eine andere
+    Seite unter *.chatbot-wiso.de den Browser eines eingeloggten Teammitglieds
+    Dateien zurücksetzen oder teure Läufe starten lassen. Skripte mit
+    X-Admin-Key sind davon nicht betroffen.
+    """
+    if (
+        request.method not in ("GET", "HEAD", "OPTIONS")
+        and request.url.path.startswith(_ADMIN_API_PREFIXES)
+        and "x-admin-key" not in request.headers
+    ):
+        site = request.headers.get("sec-fetch-site")
+        origin = request.headers.get("origin")
+        host = request.headers.get("host", "")
+        if site and site not in ("same-origin", "none"):
+            return JSONResponse({"detail": "Cross-site request blocked"}, status_code=403)
+        if not site and origin and origin.split("://", 1)[-1] != host:
+            return JSONResponse({"detail": "Cross-site request blocked"}, status_code=403)
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
 
 
 @app.middleware("http")
@@ -1186,7 +1124,7 @@ async def chat_page(request: Request):
             raise HTTPException(status_code=429, detail=RATE_LIMITED_DETAIL)
         db = SessionLocal()
         try:
-            session_id = f"public_session_wisdom_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+            session_id = f"public_session_wisdom_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex}"
             token = jwt.encode(
                 {"user": "public_user", "session_id": session_id},
                 JWT_SECRET,
@@ -1196,11 +1134,6 @@ async def chat_page(request: Request):
             db.add(SessionRecord(
                 id=session_id,
                 user_id="public_user",
-                course_id="public_website",
-                user_role="Learner",
-                user_name="Anonymer Website-Besuch",
-                course_name="Wisdom öffentliche Website",
-                nonce=None,
                 created_at=now,
                 last_accessed=now,
             ))
@@ -1218,31 +1151,31 @@ async def chat_page(request: Request):
 async def chat_endpoint(request: ChatRequest, http_request: Request):
     db = SessionLocal()
     try:
-        cleanup_expired_data()
-        if request.image_base64 and not IMAGE_UPLOAD_ENABLED:
-            raise HTTPException(status_code=400, detail="Bild-Uploads sind derzeit deaktiviert.")
+        cleanup_expired_data_throttled()
         if len(request.query or "") > MAX_QUERY_CHARS_HARD:
             raise HTTPException(status_code=400, detail=f"Deine Nachricht ist zu lang. Kürz sie bitte auf maximal {MAX_QUERY_CHARS_HARD} Zeichen.")
 
-        if rate_limit_exceeded(f"chat:sess:{request.session_id}", RATE_LIMIT_CHAT_PER_MIN_SESSION):
-            raise HTTPException(status_code=429, detail=RATE_LIMITED_DETAIL)
         if rate_limit_exceeded(f"chat:ip:{client_ip(http_request)}", RATE_LIMIT_CHAT_PER_MIN_IP):
             raise HTTPException(status_code=429, detail=RATE_LIMITED_DETAIL)
-
+        # Erst die Sitzung prüfen, dann ihren Zähler anlegen – sonst legt jede
+        # erfundene session_id einen neuen Eintrag im Speicher an.
         session = db.query(SessionRecord).filter(SessionRecord.id == request.session_id).first()
         if not session:
             raise HTTPException(status_code=401, detail="Invalid session")
+        if rate_limit_exceeded(f"chat:sess:{request.session_id}", RATE_LIMIT_CHAT_PER_MIN_SESSION):
+            raise HTTPException(status_code=429, detail=RATE_LIMITED_DETAIL)
 
         session.last_accessed = datetime.utcnow()
         db.commit()
 
-        if request.query == "__greeting__" and not request.image_base64:
-            return ChatResponse(response=DEFAULT_GREETING, session_id=request.session_id, timestamp=json_timestamp(datetime.utcnow()))
+        pause_text = pause_message()
+        if pause_text:
+            return ChatResponse(response=pause_text, session_id=request.session_id, timestamp=json_timestamp(datetime.utcnow()))
 
         history = db.query(ChatMessage).filter(ChatMessage.session_id == request.session_id).order_by(ChatMessage.created_at).all()
         chat_history = [{"role": msg.role, "content": msg.content} for msg in history if msg.content and msg.content.strip()]
 
-        if not request.image_base64 and is_ambiguous_first_message(request.query, chat_history):
+        if is_ambiguous_first_message(request.query, chat_history):
             cleaned_query = (request.query or "").strip()
             response = AMBIGUOUS_FIRST_MESSAGE_FALLBACK.format(message=cleaned_query)
             db.add(ChatMessage(session_id=request.session_id, role="user", content=request.query))
@@ -1250,23 +1183,16 @@ async def chat_endpoint(request: ChatRequest, http_request: Request):
             db.commit()
             return ChatResponse(response=response, session_id=request.session_id, timestamp=json_timestamp(datetime.utcnow()))
 
-        image_base64 = request.image_base64
-        image_type = request.image_type or "image/jpeg"
-        if image_base64:
-            image_base64, image_type = validate_image_base64(image_base64, image_type)
-
         if budget_exhausted():
             return ChatResponse(response=BUDGET_EXCEEDED_FALLBACK, session_id=request.session_id, timestamp=json_timestamp(datetime.utcnow()))
 
         kb_content = load_knowledge_base()
 
-        response = await call_claude(request.session_id, request.query, chat_history, kb_content, image_base64=image_base64, image_type=image_type)
+        response = await call_claude(request.session_id, request.query, chat_history, kb_content)
 
-        if request.query != "__greeting__":
-            db.add(ChatMessage(session_id=request.session_id, role="user", content=request.query or "[Bild gesendet]"))
-            assistant_message = ChatMessage(session_id=request.session_id, role="assistant", content=response)
-            db.add(assistant_message)
-            db.commit()
+        db.add(ChatMessage(session_id=request.session_id, role="user", content=request.query))
+        db.add(ChatMessage(session_id=request.session_id, role="assistant", content=response))
+        db.commit()
 
         return ChatResponse(response=response, session_id=request.session_id, timestamp=json_timestamp(datetime.utcnow()))
     except HTTPException:
@@ -1278,18 +1204,20 @@ async def chat_endpoint(request: ChatRequest, http_request: Request):
         db.close()
 
 
-_INTERNAL_DOCS_DIR = _static_dir / "docs" / "internal"
+# Interne Seiten liegen bewusst AUSSERHALB von static/: kein StaticFiles-Mount
+# kann sie ausliefern, nur die geschützte Route /internal unten.
+_INTERNAL_DOCS_DIR = Path(__file__).parent / "internal_pages"
 
 
 @app.get("/internal")
 @app.get("/internal/{path:path}")
 async def internal_docs(request: Request, path: str = "", key: Optional[str] = None):
-    """Interne Dashboards (docs/internal), nur mit Admin-Auth.
+    """Interne Dashboards (backend/internal_pages), nur mit Admin-Auth.
 
     Normalfall Team: Cloudflare Access schützt /internal/* (Policy "Team Wiso
     emails") → erster Seitenaufruf kommt mit gültigem Cf-Access-JWT an, wir
     setzen automatisch das Admin-Cookie (Auto-Mint) — damit funktionieren auch
-    die fetch()-Calls der Dashboards auf /api/costs|logs|reports|usage,
+    die fetch()-Calls der Dashboards auf /api/kb|review|reports|usage,
     die außerhalb der Access-Application liegen. Kein manueller Schritt nötig.
 
     Fallback ohne Cloudflare (lokal/Tests): einmalig /internal/?key=<ADMIN_API_KEY>
@@ -1303,6 +1231,10 @@ async def internal_docs(request: Request, path: str = "", key: Optional[str] = N
     /internal/*-URLs des Mounts. docs/public bleibt bewusst offen.
     """
     if key is not None:
+        # Login per ?key= nur ohne Cloudflare Access (lokal/Tests): In Produktion
+        # landet ein Schlüssel in der URL sonst in Browser-Verlauf und Logs.
+        if ENVIRONMENT == "production" and CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD:
+            raise HTTPException(status_code=404, detail="Not found")
         if not ADMIN_API_KEY or not hmac_lib.compare_digest(key.encode(), ADMIN_API_KEY.encode()):
             raise HTTPException(status_code=401, detail="Invalid admin key")
         response = RedirectResponse(url=request.url.path or "/internal/", status_code=302)
@@ -1316,7 +1248,7 @@ async def internal_docs(request: Request, path: str = "", key: Optional[str] = N
     if not _INTERNAL_DOCS_DIR.is_dir():
         raise HTTPException(status_code=404, detail="Not found")
 
-    # Pfad-Traversal-Schutz — gleiches Muster wie wiki_file_endpoint
+    # Pfad-Traversal-Schutz
     try:
         target = (_INTERNAL_DOCS_DIR / (path or "index.html")).resolve()
         target.relative_to(_INTERNAL_DOCS_DIR.resolve())
@@ -1346,16 +1278,6 @@ async def internal_docs(request: Request, path: str = "", key: Optional[str] = N
     return response
 
 
-@app.get("/api/wiki")
-async def wiki_endpoint():
-    try:
-        content = load_knowledge_base()
-        return {"content": content, "format": "markdown", "timestamp": json_timestamp(datetime.utcnow())}
-    except Exception:
-        logger.error("Wiki endpoint error", exc_info=True)
-        raise HTTPException(status_code=500)
-
-
 @app.get("/api/reports/range", dependencies=[Depends(require_admin)])
 async def reports_range(start: str, end: str):
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", start):
@@ -1367,6 +1289,8 @@ async def reports_range(start: str, end: str):
     end_date = datetime.strptime(end, "%Y-%m-%d").date()
     if end_date < start_date:
         raise HTTPException(status_code=400, detail="end must be on or after start")
+    if (end_date - start_date).days > 400:
+        raise HTTPException(status_code=400, detail="Zeitraum zu lang (höchstens etwa ein Jahr)")
 
     range_start = app_time_to_utc_naive(datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0, tzinfo=APP_TIMEZONE))
     range_end = app_time_to_utc_naive(datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59, 999999, tzinfo=APP_TIMEZONE))
@@ -1386,8 +1310,6 @@ async def reports_range(start: str, end: str):
         messages = db.query(ChatMessage).filter(
             ChatMessage.session_id.in_(session_ids)
         ).order_by(ChatMessage.created_at).all()
-        records = db.query(SessionRecord).filter(SessionRecord.id.in_(session_ids)).all()
-        records_by_id = {record.id: record for record in records}
 
         flags_by_session: dict[str, list[dict]] = {}
         for flag in flags:
@@ -1411,7 +1333,6 @@ async def reports_range(start: str, end: str):
         for session_id in session_ids:
             session_flags = flags_by_session.get(session_id, [])
             first_flag = session_flags[0] if session_flags else {}
-            record = records_by_id.get(session_id)
             session_messages = messages_by_session.get(session_id, [])
             sessions.append({
                 "session_id": session_id,
@@ -1419,12 +1340,6 @@ async def reports_range(start: str, end: str):
                 "flags": session_flags,
                 "messages": session_messages,
                 "message_count": len(session_messages),
-                "session": {
-                    "user_id": record.user_id if record else None,
-                    "course_id": record.course_id if record else None,
-                    "course_name": record.course_name if record else None,
-                    "created_at": json_timestamp(record.created_at) if record else None,
-                },
             })
 
         sessions.sort(key=lambda item: (item.get("date") or "", item["flags"][0]["created_at"] if item.get("flags") else ""))
@@ -1452,6 +1367,8 @@ async def usage_timeseries(start: str, end: str, granularity: str = "hour", sinc
     end_date = datetime.strptime(end, "%Y-%m-%d").date()
     if end_date < start_date:
         raise HTTPException(status_code=400, detail="end must be on or after start")
+    if (end_date - start_date).days > 400:
+        raise HTTPException(status_code=400, detail="Zeitraum zu lang (höchstens etwa ein Jahr)")
 
     range_start = datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0, tzinfo=APP_TIMEZONE)
     range_end = datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59, 999999, tzinfo=APP_TIMEZONE)
@@ -1584,7 +1501,9 @@ async def usage_timeseries(start: str, end: str, granularity: str = "hour", sinc
 
 
 @app.post("/api/feedback/ueq-s")
-async def record_ueq_s_feedback(request: UeqSFeedbackRequest):
+async def record_ueq_s_feedback(request: UeqSFeedbackRequest, http_request: Request):
+    if rate_limit_exceeded(f"feedback:ip:{client_ip(http_request)}", RATE_LIMIT_CHAT_PER_MIN_IP):
+        raise HTTPException(status_code=429, detail=RATE_LIMITED_DETAIL)
     allowed_items = {"supportive", "easy", "efficient", "clear", "exciting", "interesting", "inventive", "novel"}
     if request.item_key not in allowed_items or request.value not in range(1, 8):
         raise HTTPException(status_code=400, detail="Invalid UEQ-S response")
@@ -1608,7 +1527,9 @@ async def record_ueq_s_feedback(request: UeqSFeedbackRequest):
 
 
 @app.post("/api/chat/flag")
-async def flag_chat_session(request: ChatFlagRequest):
+async def flag_chat_session(request: ChatFlagRequest, http_request: Request):
+    if rate_limit_exceeded(f"flag:ip:{client_ip(http_request)}", RATE_LIMIT_CHAT_PER_MIN_IP):
+        raise HTTPException(status_code=429, detail=RATE_LIMITED_DETAIL)
     tag = request.tag.strip().lower() if request.tag else "auffaelligkeit"
     if tag not in {"auffaelligkeit", "falsche_information", "unklare_antwort", "fehlende_information", "technisches_problem", "sonstiges"}:
         raise HTTPException(status_code=400, detail="Unknown flag tag")
@@ -1636,19 +1557,6 @@ async def flag_chat_session(request: ChatFlagRequest):
         db.close()
 
 
-@app.get("/api/review/evaluations", dependencies=[Depends(require_admin)])
-async def review_evaluations_endpoint(since: Optional[str] = None):
-    if since:
-        try:
-            since_date = datetime.strptime(since, "%Y-%m-%d").date()
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail="since erwartet YYYY-MM-DD") from exc
-    else:
-        since_date = datetime.now(APP_TIMEZONE).date() - timedelta(days=6)
-    evaluations = load_evaluations(review_evaluations_dir(), review_database_path(), since_date)
-    return {"since": since_date.isoformat(), "evaluations": evaluations}
-
-
 @app.get("/api/review/summaries", dependencies=[Depends(require_admin)])
 async def review_summaries_endpoint(limit: int = 30, art: str = "tag"):
     """Tages- (art=tag) oder Wochenzusammenfassungen (art=woche) für „Auffälligkeiten“."""
@@ -1667,85 +1575,30 @@ async def review_session_endpoint(session_id: str):
     return {"session_id": session_id, "messages": messages}
 
 
-@app.get("/api/session/{session_id}", dependencies=[Depends(require_admin)])
-async def session_endpoint(session_id: str):
-    db = SessionLocal()
-    try:
-        session = db.query(SessionRecord).filter(SessionRecord.id == session_id).first()
-        if not session:
-            raise HTTPException(status_code=404, detail="Session not found")
-        return {"session_id": session.id, "user_id": session.user_id, "user_name": session.user_name, "course_id": session.course_id, "course_name": session.course_name, "user_role": session.user_role, "created_at": json_timestamp(session.created_at), "last_accessed": json_timestamp(session.last_accessed)}
-    finally:
-        db.close()
-
-
 @app.get("/health")
 async def health_check():
     llm_ok = bool(LLM_HEALTH["ok"])
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception:
+        db_ok = False
     return {
-        "status": "healthy" if llm_ok else "unhealthy",
+        "status": "healthy" if llm_ok and db_ok else "unhealthy",
         "timestamp": json_timestamp(datetime.utcnow()),
-        "db": "connected",
+        "db": "connected" if db_ok else "error",
         "llm": "connected" if llm_ok else "error",
         "last_llm_success": LLM_HEALTH["last_success"],
         "last_llm_error": LLM_HEALTH["last_error"],
+        "paused": bool(pause_message()),
     }
-
-
-@app.post("/api/dev/session")
-async def create_dev_session(request: Request):
-    # Destruktiver Eval-Helfer (löscht Messages/Flags einer Session).
-    # In production nicht verfügbar — Route existiert dort faktisch nicht.
-    if ENVIRONMENT == "production":
-        raise HTTPException(status_code=404, detail="Not found")
-    body = await request.json()
-    session_id = body.get("session_id")
-    if not session_id:
-        raise HTTPException(status_code=400, detail="session_id required")
-    db = SessionLocal()
-    try:
-        db.query(ChatFlag).filter(ChatFlag.session_id == session_id).delete()
-        db.query(ChatMessage).filter(ChatMessage.session_id == session_id).delete()
-        db.merge(SessionRecord(id=session_id, user_id="eval_user", course_id="eval_course", user_role="Learner", user_name="Eval Student", course_name="Tonalitäts-Eval 2026-06-25", nonce=None, created_at=datetime.utcnow(), last_accessed=datetime.utcnow()))
-        db.commit()
-        return {"ok": True, "session_id": session_id}
-    finally:
-        db.close()
-
-
-@app.get("/api/logs/daily", dependencies=[Depends(require_admin)])
-async def get_daily_logs(date: Optional[str] = None):
-    db = SessionLocal()
-    try:
-        target = datetime.strptime(date, "%Y-%m-%d").date() if date else datetime.now(APP_TIMEZONE).date()
-        day_start = app_time_to_utc_naive(datetime(target.year, target.month, target.day, 0, 0, 0, tzinfo=APP_TIMEZONE))
-        day_end = app_time_to_utc_naive(datetime(target.year, target.month, target.day, 23, 59, 59, 999999, tzinfo=APP_TIMEZONE))
-        messages = db.query(ChatMessage).filter(ChatMessage.created_at >= day_start, ChatMessage.created_at <= day_end).order_by(ChatMessage.created_at).all()
-        flags = db.query(ChatFlag).filter(
-            ChatFlag.created_at >= day_start,
-            ChatFlag.created_at <= day_end,
-            ChatFlag.message_id.is_(None),
-        ).order_by(ChatFlag.created_at).all()
-        flags_by_session: dict[str, list[dict]] = {}
-        for f in flags:
-            payload = {"id": f.id, "tag": f.tag, "created_at": json_timestamp(f.created_at)}
-            flags_by_session.setdefault(f.session_id, []).append(payload)
-        sessions: dict = {}
-        for m in messages:
-            if m.session_id not in sessions:
-                sessions[m.session_id] = {"flags": flags_by_session.get(m.session_id, []), "messages": []}
-            sessions[m.session_id]["messages"].append({"id": m.id, "role": m.role, "content": m.content, "created_at": json_timestamp(m.created_at)})
-        for session_id, session_flags in flags_by_session.items():
-            sessions.setdefault(session_id, {"flags": session_flags, "messages": []})
-        return {"date": target.isoformat(), "total_messages": len(messages), "total_flags": len(flags), "total_sessions": len(sessions), "sessions": sessions}
-    finally:
-        db.close()
 
 
 @app.on_event("startup")
 async def startup_event():
     ensure_behavior_files()
-    logger.info("Wiesel Backend starting...")
+    logger.info("WiSdom backend starting...")
     cleanup_expired_data()
     logger.info(f"Environment: {ENVIRONMENT}")
     logger.info(f"Database: {DATABASE_URL} (Datei: {engine.url.database and Path(engine.url.database).resolve()})")
@@ -1753,10 +1606,9 @@ async def startup_event():
     # Zugriffen; quick_check erkennt eine kaputte DB beim Start statt im Betrieb.
     if DATABASE_URL.startswith("sqlite"):
         try:
-            from sqlalchemy import text as sa_text
             with engine.connect() as conn:
-                conn.execute(sa_text("PRAGMA journal_mode=WAL"))
-                result = conn.execute(sa_text("PRAGMA quick_check")).fetchone()
+                conn.execute(text("PRAGMA journal_mode=WAL"))
+                result = conn.execute(text("PRAGMA quick_check")).fetchone()
                 if result and result[0] != "ok":
                     logger.critical(f"SQLite quick_check FAILED: {result[0]} — DB prüfen/wiederherstellen (backend/db_backup.py)!")
                 else:
@@ -1769,12 +1621,11 @@ async def startup_event():
 async def shutdown_event():
     """WAL vor dem Beenden in die Datenbankdatei schreiben, damit nichts nur im
     -wal-Nebenfile liegt, falls dieses einmal nicht dauerhaft gespeichert ist."""
-    logger.info("Wiesel Backend shutting down...")
+    logger.info("WiSdom backend shutting down...")
     if DATABASE_URL.startswith("sqlite"):
         try:
-            from sqlalchemy import text as sa_text
             with engine.connect() as conn:
-                conn.execute(sa_text("PRAGMA wal_checkpoint(TRUNCATE)"))
+                conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
             engine.dispose()
             logger.info("SQLite WAL checkpoint beim Beenden: ok")
         except Exception:
@@ -1784,7 +1635,3 @@ async def shutdown_event():
 # Broad docs mount: keep this after every API/page route, or it will eat the app.
 if (_static_dir / "docs").exists():
     app.mount("/", StaticFiles(directory=str(_static_dir / "docs"), html=True), name="docs")
-
-
-if __name__ == "__main__":
-    uvicorn.run("main:app", host="0.0.0.0", port=8001, reload=True, log_level="info")

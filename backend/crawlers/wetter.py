@@ -18,7 +18,7 @@ CITIES = {
     "Erlangen": "https://wttr.in/49.5897,11.0039?format=j1&lang=de",
     "Nürnberg": "https://wttr.in/49.4521,11.0767?format=j1&lang=de",
 }
-OUTPUT = Path(__file__).parent.parent / "knowledge_base" / "wetter-heute.md"
+OUTPUT = Path(__file__).parent.parent.parent / "knowledge_base" / "wetter-heute.md"
 
 
 def fetch_weather(url: str) -> dict | None:

@@ -122,9 +122,9 @@ class ChatReviewTests(unittest.TestCase):
         review = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            self.assertEqual(review.load_reviewed_ids(directory), set())
-            review.save_reviewed_ids(directory, {"session-b", "session-a"})
-            self.assertEqual(review.load_reviewed_ids(directory), {"session-a", "session-b"})
+            self.assertEqual(review.load_state(directory)["reviewed_session_ids"], [])
+            review.save_state(directory, {"reviewed_session_ids": ["session-b", "session-a"]})
+            self.assertEqual(review.load_state(directory)["reviewed_session_ids"], ["session-a", "session-b"])
             stored = json.loads((directory / "review_state.json").read_text(encoding="utf-8"))
             self.assertEqual(stored["reviewed_session_ids"], ["session-a", "session-b"])
 
@@ -457,3 +457,22 @@ class WeeklyDueSectionTests(unittest.TestCase):
             self.assertIn("Alle Termine im Text vorbei (1)", text)
             self.assertIn("Hochschulsport", text)
             self.assertIn("15.03.2026", text)
+
+
+class RetentionTests(unittest.TestCase):
+    def test_old_evaluations_and_reviews_are_deleted_after_30_days(self):
+        review = load_module()
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for sub in ("evaluations", "reviews", "weekly"):
+                (base / sub).mkdir()
+                old, new = base / sub / "alt.md", base / sub / "neu.md"
+                old.write_text("x"); new.write_text("x")
+                t = time.time() - 40 * 86400
+                os.utime(old, (t, t))
+            review.prune_old_files(base, datetime.now())
+            self.assertFalse((base / "evaluations" / "alt.md").exists())
+            self.assertFalse((base / "reviews" / "alt.md").exists())
+            self.assertTrue((base / "weekly" / "alt.md").exists())  # Wochenübersicht: 180 Tage
+            self.assertTrue((base / "reviews" / "neu.md").exists())

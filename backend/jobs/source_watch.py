@@ -60,6 +60,13 @@ def page_fingerprint(html: str) -> str:
 def fetch(url: str) -> str:
     import requests
 
+    try:
+        from backend import kb_store
+    except ImportError:
+        import kb_store
+    # Nur öffentliche Adressen abrufen (kein Zugriff auf localhost oder interne Netze).
+    if not kb_store.is_public_url(url):
+        raise requests.exceptions.ConnectionError(f"keine öffentliche Adresse: {url}")
     response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=(5, 20))
     response.raise_for_status()
     return response.text

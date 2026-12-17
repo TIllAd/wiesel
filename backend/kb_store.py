@@ -361,6 +361,93 @@ def date_summary(body: str, meta: Optional[dict] = None, today: Optional[date] =
     }
 
 
+# ── Ähnliche Dateien ─────────────────────────────────────────────────────────
+# Damit dieselbe Info nicht zweimal in der Wissensbasis landet: Für kurze oder
+# neue Dateien schlägt der Editor bestehende Dateien zum gleichen Thema vor.
+
+SHORT_FILE_LINES = 10
+_WORD_RE = re.compile(r"[a-zäöüß]{5,}", re.I)
+_STOPWORDS = {
+    "werden", "wurde", "haben", "nicht", "diese", "dieser", "dieses", "einen", "einer", "eines", "sowie",
+    "durch", "unter", "allem", "immer", "wenn", "dann", "kann", "können", "müssen", "sollte", "sollen",
+    "auch", "oder", "über", "nach", "ihrer", "ihren", "deine", "deinen", "deiner", "bitte", "findest",
+    "quelle", "https", "stand", "gecrawlt", "verantwortlich", "pruefen", "prüfen", "studierende",
+    "studium", "informationen", "weitere", "beispiel", "zwischen", "jeweils", "außerdem", "erstsemester",
+}
+
+
+def _terms(text: str) -> set:
+    text = _URL_RE.sub(" ", text or "")
+    return {w.lower() for w in _WORD_RE.findall(text)} - _STOPWORDS
+
+
+def content_lines(body: str) -> int:
+    return sum(1 for line in (body or "").splitlines() if line.strip() and not line.startswith("#"))
+
+
+def similar_files(base: Path, body: str, exclude: str = "", limit: int = 3) -> list[dict]:
+    """Bestehende Dateien, die viele seltene Wörter mit dem Text teilen.
+
+    Seltene Wörter (z. B. „Rücktritt“, „Krankmeldung“) zählen mehr als solche,
+    die in fast jeder Datei vorkommen (z. B. „Campo“, „Anmeldung“). Gleicher
+    Titel zählt als sicherer Treffer.
+    """
+    import math
+    mine = _terms(body)
+    if len(mine) < 3:
+        return []
+    title = title_of(body, "").strip().lower()
+    docs = []
+    for path in md_files(base):
+        relative = rel(base, path)
+        if relative == exclude or is_auto(relative):
+            continue
+        try:
+            _, other = parse(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        docs.append((relative, title_of(other, path.stem), _terms(other)))
+    if not docs:
+        return []
+    df = {}
+    for _, _, terms in docs:
+        for t in terms & mine:
+            df[t] = df.get(t, 0) + 1
+    idf = {t: math.log((len(docs) + 1) / (df.get(t, 0) + 1)) + 0.1 for t in mine}
+    total = sum(idf.values())
+    scored = []
+    for relative, other_title, terms in docs:
+        shared = mine & terms
+        score = sum(idf[t] for t in shared) / total
+        if title and other_title.strip().lower() == title:
+            score = 1.0  # gleicher Titel: fast sicher doppelt
+        if len(shared) >= 3 and score >= 0.45:
+            top = sorted(shared, key=lambda t: idf[t], reverse=True)[:5]
+            scored.append({"pfad": relative, "titel": other_title, "anteil": round(min(score, 1.0), 2), "gemeinsam": top})
+    scored.sort(key=lambda i: i["anteil"], reverse=True)
+    return scored[:limit]
+
+
+def is_public_url(url: str) -> bool:
+    """Nur http(s)-Adressen, deren Server im öffentlichen Internet liegt.
+
+    Link-Check und Quellen-Wächter rufen Adressen aus der Wissensbasis auf. Ohne
+    diese Prüfung könnte ein Eintrag wie http://localhost:8001/… oder eine interne
+    Adresse den Server dazu bringen, Dienste im eigenen Netz abzufragen.
+    """
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+    except (OSError, ValueError):
+        return False
+    return all(ipaddress.ip_address(info[4][0]).is_global for info in infos)
+
+
 # ── Status & Prüfungen ───────────────────────────────────────────────────────
 
 def review_status(meta: dict, today: Optional[date] = None) -> str:
@@ -388,7 +475,7 @@ def auto_is_fresh(path: Path, now: Optional[datetime] = None) -> bool:
     return age <= timedelta(hours=AUTO_MAX_AGE_HOURS)
 
 
-def check(meta: dict, body: str, today: Optional[date] = None, relative: str = "") -> list[dict]:
+def check(meta: dict, body: str, today: Optional[date] = None, relative: str = "", base: Optional[Path] = None) -> list[dict]:
     """Prüfungen beim Speichern. level=fehler blockiert, hinweis nicht."""
     today = today or date.today()
     issues: list[dict] = []
@@ -431,6 +518,12 @@ def check(meta: dict, body: str, today: Optional[date] = None, relative: str = "
         add("hinweis", "Platzhalter gefunden: " + ", ".join(placeholders[:5]))
     if not source_url(body):
         add("hinweis", "Keine Zeile „Quelle: https://…“ – der nächtliche Check kann Änderungen an der offiziellen Seite dann nicht melden.")
+    lines = content_lines(body)
+    if base is not None and lines < SHORT_FILE_LINES:
+        similar = similar_files(base, body, exclude=relative)
+        if similar:
+            names = ", ".join(f"„{i['titel']}“" for i in similar)
+            add("hinweis", f"Kurze Datei ({lines} Zeilen). Zum selben Thema gibt es schon: {names}. Passt der Inhalt vielleicht dort hinein? Doppelte Infos veralten leicht an einer der beiden Stellen.")
     if len(body or "") > LARGE_FILE_CHARS:
         add("hinweis", f"Sehr lange Datei ({len(body):,} Zeichen). Jede Anfrage schickt die ganze Wissensbasis mit – lange Dateien kosten bei jedem Chat Geld.".replace(",", "."))
     return issues

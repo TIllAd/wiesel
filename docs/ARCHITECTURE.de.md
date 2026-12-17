@@ -1,6 +1,6 @@
 # Architektur – WiSdom
 
-Stand: November 2026. Für Betrieb und Fehlersuche siehe [`DEPLOYMENT.de.md`](DEPLOYMENT.de.md).
+Stand: Dezember 2026. Für Betrieb und Fehlersuche siehe [`DEPLOYMENT.de.md`](DEPLOYMENT.de.md).
 
 ## Überblick
 
@@ -11,7 +11,7 @@ Team        ─► …/internal/ (Cloudflare Access) ─┘            │
                               RRZE-VM „wiso-chatbot“ · Docker-Container „wiesel-backend“ :8001
                               ├── FastAPI (backend/main.py)
                               ├── Chat-UI         backend/static/chat.html
-                              ├── Interner Bereich backend/static/docs/internal/*
+                              ├── Interner Bereich backend/internal_pages/*
                               ├── SQLite          ~/wiesel/backend/wiesel.db  (Ordner-Mount, WAL)
                               ├── Wissensbasis    ~/wisdom-kb  →  /knowledge_base
                               └── Berichte        ~/wiesel-reports → /app/reports
@@ -38,7 +38,7 @@ Provider- und API-Fehler gehen ins Log. Studierende sehen nur neutrale Hinweise.
 
 ## Interner Bereich
 
-Geschützt durch Cloudflare Access (Pfad `/internal`) und ein daraus gesetztes Admin-Cookie für die `/api/*`-Aufrufe. Ohne Cloudflare geht es auch mit `?key=<ADMIN_API_KEY>`.
+Geschützt durch Cloudflare Access (Pfad `/internal`) und ein daraus gesetztes Admin-Cookie für die `/api/*`-Aufrufe. Nur lokal bzw. ohne Cloudflare-Konfiguration geht es auch mit `?key=<ADMIN_API_KEY>`; in Produktion ist das abgeschaltet.
 
 | Seite | Inhalt | API |
 | --- | --- | --- |
@@ -80,6 +80,5 @@ Die VM erreicht FAU-Server nur über Ausnahmen des RRZE (Firewall-ACL). Neue Que
 | `POST /api/chat/flag` | Chat melden |
 | `POST /api/feedback/ueq-s` | Kurzbewertung |
 | `GET /internal/…` | interner Bereich (Admin) |
-| `/api/kb/*`, `/api/review/*`, `/api/reports/range`, `/api/usage/timeseries`, `/api/logs/daily`, `/api/session/{id}` | Admin-APIs |
-| `GET /api/wiki` | aktuelle Faktenbasis als Text |
+| `/api/kb/*`, `/api/review/*`, `/api/reports/range`, `/api/usage/timeseries` | Admin-APIs |
 | `GET /health` | technischer Healthcheck |

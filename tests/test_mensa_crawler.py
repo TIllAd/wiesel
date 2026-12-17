@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CRAWLER_PATH = ROOT / "backend" / "mensa_crawler.py"
+CRAWLER_PATH = ROOT / "backend" / "crawlers" / "mensa.py"
 
 spec = importlib.util.spec_from_file_location("mensa_crawler", CRAWLER_PATH)
 mensa_crawler = importlib.util.module_from_spec(spec)

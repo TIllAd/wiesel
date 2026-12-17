@@ -187,6 +187,8 @@
       <p>Trag ein, wer für die Infos zuständig ist und bis wann sie spätestens wieder geprüft werden müssen – bei Semesterterminen z. B. das Semesterende. Wird das Datum erreicht, wird die Datei gelb und dann rot. WiSdom benutzt die Datei weiter, sagt bei Terminen, Fristen und Beträgen daraus aber dazu, dass sie veraltet sein könnten. Die Wochenübersicht unter „Auffälligkeiten“ listet überfällige Dateien jeden Montag auf. Diese beiden Felder sieht WiSdom nicht.</p>
       <h3>„Erkannte Termine“</h3>
       <p>Unter dem Text zeigt der Editor alle Daten, die er im Text gefunden hat: grün = kommt noch, gelb = in den nächsten 30 Tagen, durchgestrichen = vorbei. Fehlt ein Termin in der Liste, ist er so geschrieben, dass er nicht erkannt wird – am sichersten immer mit Jahr, z. B. „15.03.2027“ oder „15. März 2027“. Daten ohne Jahr werden gestrichelt markiert: Bei jährlich gleichen Terminen ist das in Ordnung, sonst bitte das Jahr ergänzen. „Stand:“-Angaben zählen nicht als Termin. Mit „Als ‚Prüfen bis‘ übernehmen“ wird der letzte Termin im Text als Prüfdatum gesetzt. Liegen alle Termine einer Datei in der Vergangenheit, taucht sie montags in der Wochenübersicht auf – auch wenn das Prüfdatum noch nicht erreicht ist.</p>
+      <h3>„Zum selben Thema gibt es schon …“</h3>
+      <p>Bei kurzen Dateien (unter 10 Zeilen) sucht der Editor nach bestehenden Dateien zum gleichen Thema und nennt sie im Hinweis. Passt die neue Info dort hinein, lieber dort ergänzen: Steht dieselbe Info an zwei Stellen, wird sie leicht an einer davon vergessen und veraltet.</p>
       <h3>Formatierung (Markdown)</h3>
       <ul><li><code># Titel</code> – Überschrift der Datei (genau eine, ganz oben)</li><li><code>## Abschnitt</code> – Zwischenüberschrift</li><li><code>- Punkt</code> – Aufzählung</li><li><code>**fett**</code> – fett</li><li><code>[Linktext](https://…)</code> – Link</li><li><code>Quelle: https://…</code> – offizielle Seite. Wichtig: WiSdom verweist darauf, und nachts wird geprüft, ob sich die Seite geändert hat.</li></ul>
       <h3>„Quelle hat sich geändert“</h3>
@@ -572,8 +574,11 @@
   function inline(s) {
     return s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
       .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-      .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+      // Links in EINEM Durchlauf: Ein zweiter Durchlauf über bereits erzeugtes HTML
+      // könnte sonst Attribute in einen href einschleusen. Klammern und Anführungs-
+      // zeichen gehören deshalb nie zur URL.
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^()\s<>"]+)\)|(^|[\s(])(https?:\/\/[^()\s<>"]+)/g,
+        (m, text, url, pre, bare) => url ? `<a href="${url}" target="_blank" rel="noopener">${text}</a>` : `${pre}<a href="${bare}" target="_blank" rel="noopener">${bare}</a>`);
   }
   function renderMarkdown(md) {
     const lines = esc(md).split('\n'); const out = []; let list = null, para = [], table = null;

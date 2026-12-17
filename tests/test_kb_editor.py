@@ -6,7 +6,6 @@ aufgebaut ist – nicht, welche Fakten drinstehen. Inhalte prüft das Team über
 die Standardfragen im Editor.
 """
 
-import asyncio
 import importlib
 import os
 import shutil
@@ -340,3 +339,78 @@ def test_check_endpoint_returns_recognised_dates(client):
     assert r["termine"]["vorschlag"] == "2099-03-15"
     r = c.post("/api/kb/check", json={"path": "_wisdom/regeln.md", "body": "Regel 15.03.2099", "verantwortlich": "", "pruefen_bis": ""}).json()
     assert r["termine"] is None
+
+
+# ── Editor: weitere Fälle (Abnahme vor der Übergabe) ─────────────────────────
+
+@pytest.mark.parametrize("text,expected", [
+    ("1.4.2027", "2027-04-01"),
+    ("01.04.27", "2027-04-01"),
+    ("15. Mär. 2027", "2027-03-15"),
+    ("15. märz 2027", "2027-03-15"),
+    ("3. Okt 2026", "2026-10-03"),
+    ("2027-01-31", "2027-01-31"),
+    ("Februar 2027", "2027-02-28"),
+    ("SS 27", "2027-09-30"),
+    ("SoSe 2027", "2027-09-30"),
+    ("Wintersemester 2026/2027", "2027-03-31"),
+    ("WiSe 26/27", "2027-03-31"),
+])
+def test_date_formats(text, expected):
+    found = kb_store.find_dates(f"# X\nTermin: {text} im Raum", date(2026, 12, 1))
+    assert [i["datum"] for i in found] == [expected], found
+
+
+@pytest.mark.parametrize("text", ["Version 1.2.3", "Kapitel 3.4.", "Seite 12.5.", "10.15 Uhr", "Raum 0.420", "31.02.2027"])
+def test_no_false_dates(text):
+    assert [i for i in kb_store.find_dates(f"# X\n{text}", date(2026, 12, 1)) if i["datum"]] == []
+
+
+def test_invalid_review_date_blocks_saving(client):
+    c, _, _ = client
+    f = c.get("/api/kb/file", params={"path": "plattformen/campo.md"}).json()
+    r = c.put("/api/kb/file", json={"path": "plattformen/campo.md", "body": f["body"], "pruefen_bis": "31.02.2027", "base_mtime": f["base_mtime"]})
+    assert r.status_code == 422
+
+
+def test_short_file_points_to_existing_file_on_the_same_topic(client):
+    c, _, _ = client
+    body = "# Prüfung absagen\nDer Rücktritt von einer Prüfung ist bis drei Tage vorher in Campo möglich. Bei Krankheit Attest beim Prüfungsamt einreichen.\nQuelle: https://www.wiso.rw.fau.de"
+    issues = c.post("/api/kb/check", json={"path": "pruefungen/absagen.md", "body": body, "verantwortlich": "x", "pruefen_bis": "2027-08-31"}).json()["issues"]
+    hint = [i["text"] for i in issues if "Zum selben Thema" in i["text"]]
+    assert hint and "Prüfungsamt" in hint[0]
+
+
+def test_same_title_counts_as_duplicate_and_unrelated_text_does_not(tmp_path):
+    (tmp_path / "a.md").write_text("# Mensa\nEssen in der Mensa Insel Schütt, Öffnungszeiten und Preise für Studierende.", encoding="utf-8")
+    assert kb_store.similar_files(tmp_path, "# Mensa\nEssen Insel Schütt Öffnungszeiten Preise")[0]["anteil"] == 1.0
+    assert kb_store.similar_files(tmp_path, "# Grillfest\nWürstchen und Musik im Innenhof der Fachschaft.") == []
+
+
+def test_long_files_get_no_merge_hint(tmp_path):
+    (tmp_path / "a.md").write_text("# Mensa\nMensa Insel Schütt Preise Öffnungszeiten Speiseplan", encoding="utf-8")
+    body = "# Mensa neu\n" + "\n".join(f"Zeile {i}: Mensa Insel Schütt Preise Öffnungszeiten Speiseplan" for i in range(12))
+    assert not [i for i in kb_store.check({}, body, base=tmp_path) if "Zum selben Thema" in i["text"]]
+
+
+def test_behavior_files_cannot_be_deleted_or_emptied(client):
+    c, main, _ = client
+    main.ensure_behavior_files()
+    assert c.delete("/api/kb/file", params={"path": "_wisdom/system-prompt.md"}).status_code in (400, 403)
+    f = c.get("/api/kb/file", params={"path": "_wisdom/system-prompt.md"}).json()
+    r = c.put("/api/kb/file", json={"path": "_wisdom/system-prompt.md", "body": "Sei nett.", "base_mtime": f["base_mtime"]})
+    assert r.status_code == 422
+
+
+def test_html_in_a_file_is_stored_as_text_not_executed(client):
+    c, main, kb = client
+    f = c.get("/api/kb/file", params={"path": "plattformen/campo.md"}).json()
+    evil = f["body"] + "\n<script>alert(1)</script>\n"
+    assert c.put("/api/kb/file", json={"path": "plattformen/campo.md", "body": evil, "base_mtime": f["base_mtime"]}).status_code == 200
+    assert "<script>alert(1)</script>" in (kb / "plattformen/campo.md").read_text(encoding="utf-8")
+
+
+def test_editor_page_warns_about_unsaved_changes():
+    page = (ROOT / "backend/internal_pages/knowledge-base.html").read_text(encoding="utf-8")
+    assert "beforeunload" in page and "ungespeicherte Änderungen" in page
+    assert "renderMarkdown(md) {\n    const lines = esc(md)" in page  # Vorschau escaped HTML zuerst
