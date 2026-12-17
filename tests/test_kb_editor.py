@@ -414,3 +414,15 @@ def test_editor_page_warns_about_unsaved_changes():
     page = (ROOT / "backend/internal_pages/knowledge-base.html").read_text(encoding="utf-8")
     assert "beforeunload" in page and "ungespeicherte Änderungen" in page
     assert "renderMarkdown(md) {\n    const lines = esc(md)" in page  # Vorschau escaped HTML zuerst
+
+
+def test_search_finds_text_and_source_links(client):
+    c, _, _ = client
+    files = c.get("/api/kb/files").json()["files"]
+    with_source = next(f for f in files if f.get("quelle"))
+    url_part = with_source["quelle"].split("://", 1)[-1][-40:]
+    hits = c.get("/api/kb/search", params={"q": url_part}).json()["hits"]
+    assert with_source["path"] in [h["path"] for h in hits]
+    assert c.get("/api/kb/search", params={"q": "ab"}).json()["hits"] == []
+    from fastapi.testclient import TestClient
+    assert TestClient(c.app).get("/api/kb/search", params={"q": "campo"}).status_code == 401

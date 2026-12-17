@@ -125,7 +125,7 @@
     <div class="kb-wrap">
       <aside class="list-card">
         <div class="list-head">
-          <input type="search" id="search" placeholder="Suchen (Titel oder Dateiname) …" />
+          <input type="search" id="search" placeholder="Suchen (Titel, Text oder Link) …" />
           <button type="button" id="btn-new">+ Neue Datei</button>
         </div>
         <div class="list-body" id="file-list"></div>
@@ -183,12 +183,10 @@
       <p>Jede Datei ist ein Thema (z. B. „Prüfungsanmeldung“). WiSdom liest bei jeder Frage <strong>alle</strong> Dateien. Was hier steht, sagt WiSdom – was hier fehlt, weiß WiSdom nicht.</p>
       <h3>Eine Info ändern</h3>
       <ol><li>Datei links suchen und anklicken.</li><li>Text im linken Feld ändern. Rechts siehst du, wie es aussieht.</li><li>Bei Bedarf unten unter „Ausprobieren“ eine Frage stellen: WiSdom antwortet dann schon mit deinem Entwurf.</li><li>Kurz notieren, was du geändert hast, und <strong>Speichern</strong> klicken (oder Strg+S). Die Änderung gilt sofort.</li></ol>
-      <h3>Felder „Verantwortlich“ und „Prüfen bis“</h3>
-      <p>Trag ein, wer für die Infos zuständig ist und bis wann sie spätestens wieder geprüft werden müssen – bei Semesterterminen z. B. das Semesterende. Wird das Datum erreicht, wird die Datei gelb und dann rot. WiSdom benutzt die Datei weiter, sagt bei Terminen, Fristen und Beträgen daraus aber dazu, dass sie veraltet sein könnten. Die Wochenübersicht unter „Auffälligkeiten“ listet überfällige Dateien jeden Montag auf. Diese beiden Felder sieht WiSdom nicht.</p>
-      <h3>„Erkannte Termine“</h3>
-      <p>Unter dem Text zeigt der Editor alle Daten, die er im Text gefunden hat: grün = kommt noch, gelb = in den nächsten 30 Tagen, durchgestrichen = vorbei. Fehlt ein Termin in der Liste, ist er so geschrieben, dass er nicht erkannt wird – am sichersten immer mit Jahr, z. B. „15.03.2027“ oder „15. März 2027“. Daten ohne Jahr werden gestrichelt markiert: Bei jährlich gleichen Terminen ist das in Ordnung, sonst bitte das Jahr ergänzen. „Stand:“-Angaben zählen nicht als Termin. Mit „Als ‚Prüfen bis‘ übernehmen“ wird der letzte Termin im Text als Prüfdatum gesetzt. Liegen alle Termine einer Datei in der Vergangenheit, taucht sie montags in der Wochenübersicht auf – auch wenn das Prüfdatum noch nicht erreicht ist.</p>
-      <h3>„Zum selben Thema gibt es schon …“</h3>
-      <p>Bei kurzen Dateien (unter 10 Zeilen) sucht der Editor nach bestehenden Dateien zum gleichen Thema und nennt sie im Hinweis. Passt die neue Info dort hinein, lieber dort ergänzen: Steht dieselbe Info an zwei Stellen, wird sie leicht an einer davon vergessen und veraltet.</p>
+      <h3>Die Ampel: „Prüfen bis“ und „Verantwortlich“</h3>
+      <p>Jede Datei hat oben zwei Felder: wer für die Infos zuständig ist und bis wann sie spätestens wieder geprüft werden müssen. Das Datum setzt ihr selbst, passend zum Inhalt: bei Semesterterminen z. B. das Semesterende, bei Dingen, die sich selten ändern, ein Jahr später. Danach zeigt der Punkt vor jeder Datei, wie es steht:</p>
+      <ul><li><strong>Grün</strong> – aktuell, das Prüfdatum ist noch über 30 Tage entfernt.</li><li><strong>Gelb</strong> – bald prüfen, das Prüfdatum ist in den nächsten 30 Tagen.</li><li><strong>Rot</strong> – überfällig. WiSdom benutzt die Datei weiter, sagt bei Terminen, Fristen und Beträgen daraus aber dazu, dass sie veraltet sein könnten.</li><li><strong>Grau</strong> – kein Prüfdatum eingetragen. Bitte nachtragen.</li></ul>
+      <p>Datei geprüft und noch richtig? Einfach ein neues „Prüfen bis“ setzen und speichern. Jeden Montag listet die Wochenübersicht (unter „Auffälligkeiten“ und per Mail) alle Dateien, die überfällig sind oder in den nächsten 14 Tagen fällig werden. Diese beiden Felder sieht WiSdom selbst nicht.</p>
       <h3>Formatierung (Markdown)</h3>
       <ul><li><code># Titel</code> – Überschrift der Datei (genau eine, ganz oben)</li><li><code>## Abschnitt</code> – Zwischenüberschrift</li><li><code>- Punkt</code> – Aufzählung</li><li><code>**fett**</code> – fett</li><li><code>[Linktext](https://…)</code> – Link</li><li><code>Quelle: https://…</code> – offizielle Seite. Wichtig: WiSdom verweist darauf, und nachts wird geprüft, ob sich die Seite geändert hat.</li></ul>
       <h3>„Quelle hat sich geändert“</h3>
@@ -239,7 +237,7 @@
     'ok': 'Aktuell', 'auto-aktuell': 'Automatisch · aktuell', 'auto-veraltet': 'Automatisch · veraltet', 'verhalten': 'Verhalten von WiSdom',
   };
   const ACTION = { ausgangsstand:'Stand vor dem Editor', neu:'angelegt', geaendert:'geändert', geloescht:'gelöscht', wiederhergestellt:'wiederhergestellt' };
-  const state = { files: [], folders: [], filter: null, current: null, dirty: false, preview: true, versionId: null };
+  const state = { files: [], folders: [], filter: null, current: null, dirty: false, preview: true, versionId: null, hits: null };
 
   async function api(method, url, body) {
     const opts = { method, headers: {}, credentials: 'same-origin' };
@@ -294,7 +292,9 @@
   }
   function renderList() {
     const q = $('#search').value.trim().toLowerCase();
-    const files = state.files.filter(f => matchesFilter(f) && (!q || f.title.toLowerCase().includes(q) || f.path.toLowerCase().includes(q)));
+    const found = f => f.title.toLowerCase().includes(q) || f.path.toLowerCase().includes(q) ||
+      (f.quelle || '').toLowerCase().includes(q) || (state.hits && state.hits.has(f.path));
+    const files = state.files.filter(f => matchesFilter(f) && (!q || found(f)));
     const groups = {};
     files.forEach(f => (groups[f.behavior ? '!verhalten' : f.auto ? '~auto' : f.folder] ||= []).push(f));
     const names = Object.keys(groups).sort((a, b) => a.localeCompare(b));
@@ -305,7 +305,23 @@
       : '<p class="small" style="padding:12px">Keine Treffer.</p>';
     document.querySelectorAll('#file-list .file').forEach(b => b.addEventListener('click', () => openFile(b.dataset.path)));
   }
-  $('#search').addEventListener('input', renderList);
+  let searchTimer = null, searchSeq = 0;
+  $('#search').addEventListener('input', () => {
+    state.hits = null;
+    renderList();
+    clearTimeout(searchTimer);
+    const q = $('#search').value.trim();
+    if (q.length < 3) return;
+    const seq = ++searchSeq;
+    searchTimer = setTimeout(async () => {
+      try {
+        const r = await api('GET', '/api/kb/search?q=' + encodeURIComponent(q));
+        if (seq !== searchSeq) return;
+        state.hits = new Set(r.hits.map(h => h.path));
+        renderList();
+      } catch (_) {}
+    }, 250);
+  });
 
   /* ── Editor ───────────────────────────────────────────── */
   function confirmLeave() { return !state.dirty || confirm('Du hast ungespeicherte Änderungen. Wirklich verwerfen?'); }

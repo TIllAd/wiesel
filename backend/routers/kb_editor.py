@@ -212,6 +212,29 @@ async def get_file(path: str):
     }
 
 
+@router.get("/search")
+async def search(q: str = ""):
+    """Volltextsuche über alle Dateien (Text und Quell-Link), für die Suche links im Editor."""
+    needle = q.strip().lower()
+    if len(needle) < 3:
+        return {"hits": []}
+    needle = needle[:200]
+    base = _base()
+    paths = list(kb_store.md_files(base)) + [base / r for r in kb_store.BEHAVIOR_FILES if (base / r).is_file()]
+    hits = []
+    for p in paths:
+        text = p.read_text(encoding="utf-8", errors="replace")
+        pos = text.lower().find(needle)
+        if pos < 0:
+            continue
+        start = max(0, pos - 60)
+        snippet = text[start:pos + len(needle) + 60].replace("\n", " ").strip()
+        hits.append({"path": kb_store.rel(base, p), "snippet": ("…" if start else "") + snippet + "…"})
+        if len(hits) >= 100:
+            break
+    return {"hits": hits}
+
+
 @router.post("/check")
 async def check_content(req: CheckRequest):
     meta = _meta(req.verantwortlich, req.pruefen_bis)
