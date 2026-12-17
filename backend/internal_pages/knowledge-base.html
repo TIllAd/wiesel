@@ -150,10 +150,11 @@
   <section class="tab-panel is-hidden" data-panel="fragen">
     <div class="box">
       <h2>Standardfragen</h2>
-      <p class="small" style="font-size:13px">Fragen, die WiSdom immer richtig beantworten muss. Zu jeder Frage stehen <strong>Stichworte</strong>, die in der Antwort vorkommen müssen (z. B. eine Frist oder ein Raum). Nach größeren Änderungen einmal <strong>„Alle prüfen“</strong> klicken. Mehrere erlaubte Schreibweisen mit <code>|</code> trennen, z. B. <code>Prüfungsamt | Prüfungsverwaltung</code>. Jeder Durchlauf kostet ein paar Cent.</p>
+      <p class="small" style="font-size:13px">Eine grobe Kontrolle, ob WiSdom wichtige Fragen noch richtig beantwortet. Zu jeder Frage tragt ihr <strong>Stichworte</strong> ein: Wörter, Zahlen oder Namen, die in einer richtigen Antwort <strong>auf jeden Fall vorkommen müssen</strong>, z. B. eine Frist, eine Adresse oder „campo“. Beim Prüfen stellt WiSdom sich die Frage selbst und schaut nur, ob alle Stichworte in der Antwort stehen. Fehlt eins, wird die Frage rot.</p>
+      <ul class="small" style="font-size:13px;margin:6px 0 0 18px"><li>Mehrere Stichworte mit Komma trennen: <code>Lange Gasse 20, freitags</code> → beide müssen vorkommen.</li><li>Erlaubte Varianten mit <code>|</code> trennen: <code>3 Werktag | drei Werktag</code> → eine davon reicht.</li><li>Nach größeren Änderungen an der Wissensbasis einmal <strong>„Alle prüfen“</strong> klicken. Jeder Durchlauf kostet ein paar Cent.</li></ul>
       <form class="form-grid" id="sf-form" style="margin-top:12px">
         <label>Frage<input type="text" id="sf-frage" required placeholder="Wo melde ich mich für Prüfungen an?" /></label>
-        <label>Stichworte (Komma-getrennt)<input type="text" id="sf-kw" placeholder="campo, Anmeldezeitraum" /></label>
+        <label>Stichworte, die in der Antwort vorkommen müssen<input type="text" id="sf-kw" placeholder="campo, Anmeldezeitraum" /></label>
         <button type="submit">Hinzufügen</button>
       </form>
     </div>
@@ -573,10 +574,22 @@
         const id = +el.dataset.id, f = r.fragen.find(x => x.id === id);
         el.querySelector('[data-run]').onclick = () => runStandard(id);
         el.querySelector('[data-del]').onclick = async () => { if (confirm('Frage entfernen?')) { await api('DELETE', '/api/kb/standardfragen/' + id); loadStandard(); } };
-        el.querySelector('[data-edit]').onclick = async () => {
-          const frage = prompt('Frage:', f.frage); if (frage === null) return;
-          const kw = prompt('Stichworte (Komma-getrennt, Alternativen mit |):', f.stichworte.join(', ')); if (kw === null) return;
-          try { await api('PUT', '/api/kb/standardfragen/' + id, { frage, stichworte: kw }); loadStandard(); } catch (e) { toast(e.message, true); }
+        el.querySelector('[data-edit]').onclick = () => {
+          if (el.querySelector('.sf-edit')) return;
+          const form = document.createElement('form');
+          form.className = 'form-grid sf-edit';
+          form.style.marginTop = '10px';
+          form.innerHTML = `<label>Frage<input type="text" name="frage" required minlength="2" value="${esc(f.frage)}" /></label>
+            <label>Stichworte, die in der Antwort vorkommen müssen<input type="text" name="kw" value="${esc(f.stichworte.join(', '))}" /></label>
+            <div class="btn-row"><button type="button" data-cancel>Abbrechen</button><button type="submit" class="primary">Speichern</button></div>`;
+          el.appendChild(form);
+          form.querySelector('[name=kw]').focus();
+          form.querySelector('[data-cancel]').onclick = () => form.remove();
+          form.onsubmit = async e => {
+            e.preventDefault();
+            try { await api('PUT', '/api/kb/standardfragen/' + id, { frage: form.frage.value, stichworte: form.kw.value }); loadStandard(); }
+            catch (err) { toast(err.message, true); }
+          };
         };
       });
     } catch (e) { toast(e.message, true); }
