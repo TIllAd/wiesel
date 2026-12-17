@@ -426,3 +426,14 @@ def test_search_finds_text_and_source_links(client):
     assert c.get("/api/kb/search", params={"q": "ab"}).json()["hits"] == []
     from fastapi.testclient import TestClient
     assert TestClient(c.app).get("/api/kb/search", params={"q": "campo"}).status_code == 401
+
+
+def test_new_file_has_stand_line_that_is_not_a_deadline(client):
+    c, _, _ = client
+    r = c.post("/api/kb/new", json={"title": "Standtest Datei", "folder": "", "pruefen_bis": "2027-06-30"})
+    assert r.status_code == 200, r.text
+    f = c.get("/api/kb/file", params={"path": r.json()["path"]}).json()
+    assert "*Stand: " in f["body"]
+    from backend import kb_store
+    found = kb_store.find_dates(f["body"])
+    assert found and all(d["status"] == "stand" for d in found)

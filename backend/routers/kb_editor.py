@@ -292,7 +292,9 @@ async def new_file(req: FileNew, request: Request):
         kb_store.parse_date(meta["pruefen_bis"])
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
-    body = f"# {req.title.strip()}\n\nQuelle: \n\nHier den Inhalt eintragen – kurz, sachlich, mit Ansprechpartnern und Links.\n"
+    stand = datetime.now().strftime("%d.%m.%Y")
+    body = (f"# {req.title.strip()}\n\nQuelle: \n*Stand: {stand}*\n\n"
+            "Hier den Inhalt eintragen – kurz, sachlich, mit Ansprechpartnern und Links.\n")
     text = kb_store.compose(meta, body)
     who = _who(request)
     _write(target, text)

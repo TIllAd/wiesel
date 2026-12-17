@@ -554,12 +554,21 @@
       <div class="btn-row">${badge}<button type="button" data-run>Prüfen</button><button type="button" data-edit>Bearbeiten</button><button type="button" data-del class="danger">Entfernen</button></div></div>
       ${f.letzte_antwort ? `<details style="margin-top:8px"><summary class="small">Letzte Antwort (${fmtWhen(f.letzter_lauf)})</summary><div class="answer">${esc(f.letzte_antwort)}</div></details>` : ''}</div>`;
   }
+  const SF_EXAMPLES = [
+    { frage: 'Wo melde ich mich für Prüfungen an?', stichworte: 'campo' },
+    { frage: 'Ich bin am Prüfungstag krank. Was muss ich tun?', stichworte: 'Prüfungsamt, 3 Werktag | drei Werktag' },
+    { frage: 'Wie komme ich an der Uni ins WLAN?', stichworte: 'eduroam, @fau.de' },
+  ];
   async function loadStandard() {
     try {
       const r = await api('GET', '/api/kb/standardfragen');
       const ok = r.fragen.filter(f => f.letztes_ok === true).length, bad = r.fragen.filter(f => f.letztes_ok === false).length;
       $('#sf-status').textContent = r.fragen.length ? `${r.fragen.length} Fragen · ${ok} bestanden · ${bad} mit fehlenden Stichworten` : '';
-      $('#sf-list').innerHTML = r.fragen.length ? r.fragen.map(sfRow).join('') : '<p class="small">Noch keine Standardfragen. Oben die wichtigsten Fragen der Erstis eintragen.</p>';
+      $('#sf-list').innerHTML = r.fragen.length ? r.fragen.map(sfRow).join('') : '<p class="small">Noch keine Standardfragen. Oben die wichtigsten Fragen der Erstis eintragen – oder mit drei Beispielen anfangen: <button type="button" id="sf-examples">3 Beispiele übernehmen</button></p>';
+      if ($('#sf-examples')) $('#sf-examples').onclick = async () => {
+        try { for (const ex of SF_EXAMPLES) await api('POST', '/api/kb/standardfragen', ex); loadStandard(); }
+        catch (e) { toast(e.message, true); }
+      };
       $('#sf-list').querySelectorAll('.sf').forEach(el => {
         const id = +el.dataset.id, f = r.fragen.find(x => x.id === id);
         el.querySelector('[data-run]').onclick = () => runStandard(id);
